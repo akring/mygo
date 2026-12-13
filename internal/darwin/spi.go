@@ -14,6 +14,13 @@ package darwin
 // appStore reports a build for the Mac App Store.
 const appStore = false
 
+const (
+	selCornerRadii         = "_getCachedWindowCornerRadii"
+	selCornerRadius        = "_getCachedDefaultWindowCornerRadius"
+	spiAdjustedCornerRadii = "_adjustedCornerRadii:"
+	spiCornerMaskChanged   = "_cornerMaskChanged"
+)
+
 // WebKit's.
 const (
 	spiSetAllowsPictureInPictureMediaPlayback = "_setAllowsPictureInPictureMediaPlayback:"
