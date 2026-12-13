@@ -43,7 +43,7 @@ const menuIconSVGPixels = 4 * platform.MenuIconSize
 //	//go:embed icons/trash.svg
 //	var trashSVG []byte
 //
-//	var trash = ui.MustParseSVG(trashSVG) // also for ui.Icon(trash)
+//	var trash = ui.MustParseSVG(trashSVG) // also for ui.Icon(c, trash)
 //
 //	trashIcon, err := mygo.NewMenuIconSVG(trash, true)
 func NewMenuIconSVG(s SVGImage, template bool) (*MenuIcon, error) {

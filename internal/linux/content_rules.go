@@ -1,4 +1,4 @@
-//go:build linux && !android && (amd64 || arm64)
+//go:build linux && (amd64 || arm64)
 
 package linux
 
@@ -22,6 +22,8 @@ var (
 	filterStoreFetchIdentifiersFinish            func(store, result ptr) ptr
 	userContentManagerAddFilter                  func(ucm, filter ptr)
 	userContentManagerRemoveAllFilters           func(ucm ptr)
+	gBytesNew                                    func(data *byte, size uintptr) ptr
+	gBytesUnref                                  func(bytes ptr)
 	contentFiltersOnce                           sync.Once
 	contentFilterStore                           ptr
 	errContentFilters                            error
@@ -74,7 +76,8 @@ func contentFilters() (ptr, error) {
 			!bind(w, &filterStoreFetchIdentifiers, "webkit_user_content_filter_store_fetch_identifiers") ||
 			!bind(w, &filterStoreFetchIdentifiersFinish, "webkit_user_content_filter_store_fetch_identifiers_finish") ||
 			!bind(w, &userContentManagerAddFilter, "webkit_user_content_manager_add_filter") ||
-			!bind(w, &userContentManagerRemoveAllFilters, "webkit_user_content_manager_remove_all_filters") {
+			!bind(w, &userContentManagerRemoveAllFilters, "webkit_user_content_manager_remove_all_filters") ||
+			!bind(libGLib, &gBytesNew, "g_bytes_new") || !bind(libGLib, &gBytesUnref, "g_bytes_unref") {
 			errContentFilters = fmt.Errorf("content rules need WebKitGTK 2.24 or newer: %w", platform.ErrUnsupported)
 			return
 		}
@@ -103,7 +106,7 @@ func compileContentRules(id, identifier, rules string, done func(any, error)) {
 		return
 	}
 	save := func() {
-		source := gBytesNew(unsafe.Pointer(unsafe.StringData(rules)), uintptr(len(rules)))
+		source := gBytesNew(unsafe.StringData(rules), uintptr(len(rules)))
 		defer gBytesUnref(source)
 		request := pending.add(func(_, result ptr) {
 			var ge ptr

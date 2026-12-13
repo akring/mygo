@@ -1,7 +1,5 @@
-import { showcase } from "./showcase.ts"
-
 export default {
-  async fetch(request, env, ctx) {
+  fetch(request, env) {
     const url = new URL(request.url)
     if (url.hostname === "mygo.egoist.dev") {
       url.protocol = "https:"
@@ -9,6 +7,6 @@ export default {
       url.port = ""
       return Response.redirect(url.href, 308)
     }
-    return (await showcase(request, ctx)) ?? env.ASSETS.fetch(request)
+    return env.ASSETS.fetch(request)
   },
 }

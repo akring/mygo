@@ -1,4 +1,4 @@
-//go:build darwin && !ios
+//go:build darwin
 
 package e2e
 
@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,10 +17,11 @@ import (
 // NSSecureTextField's.
 func TestAccessPasswordWrite(t *testing.T) {
 	var frames atomic.Int32
-	secret := ui.NewSignal("")
-	view := func() {
-		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20)).Draw(countFrames(&frames)).Children(func() {
-			ui.TextInput(secret).Password(true).Label("Password")
+	secret := ""
+	view := func(c *ui.Context) {
+		frames.Add(1)
+		ui.Column(c).Fill().Padding(20).Children(func() {
+			ui.TextInput(c, &secret).Label("Password").Password()
 		})
 	}
 	w := newWindow(t, mygo.WindowOptions{Title: "Password", Width: 400, Height: 200, Content: ui.View(view)})
@@ -37,7 +37,7 @@ func TestAccessPasswordWrite(t *testing.T) {
 	eventually(t, "the password field", func() bool { _, ok := field(); return ok })
 	read := func() string {
 		var s string
-		mygo.RunOnMain(func() { s = secret.Peek() })
+		mygo.RunOnMain(func() { s = secret })
 		return s
 	}
 	if !accessPerform(w, "Password", "value", "hunter2") {

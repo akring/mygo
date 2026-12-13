@@ -57,16 +57,15 @@ func (s *System) Shares(a GlyphImage, ax, ay float32, b GlyphImage, bx, by float
 // from the left, joined as the system's text stack draws a run whose
 // antialiased edges share pixels (JoinsGlyphs): their coverage added and
 // clamped. The glyphs are for text of a shade, on an opaque background or
-// not, hinted or not, as for Glyph. Left is relative to the pixel the
-// first pen is in.
-func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, shade Shade, opaque, hint bool) GlyphImage {
+// not, as for Glyph. Left is relative to the pixel the first pen is in.
+func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, shade Shade, opaque bool) GlyphImage {
 	if len(ids) == 0 || len(ids) != len(xs) {
 		return GlyphImage{}
 	}
 	// The glyphs, as placed alone, which the key names.
 	gs := make([]GlyphImage, len(ids))
 	for i, id := range ids {
-		gs[i] = s.Glyph(f, id, scale, xs[i], shade, opaque, hint)
+		gs[i] = s.Glyph(f, id, scale, xs[i], shade, opaque)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -78,9 +77,6 @@ func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, sh
 	key.WriteByte(byte('0' + shade))
 	if subpixel {
 		key.WriteByte('s')
-	}
-	if s.unhinted(hint) {
-		key.WriteByte('u')
 	}
 	for i, id := range ids {
 		q, _, carry := s.place(f, scale, subpixel, xs[i])

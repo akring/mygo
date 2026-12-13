@@ -1,4 +1,4 @@
-//go:build (amd64 || arm64) && !android
+//go:build amd64 || arm64
 
 package interp_test
 

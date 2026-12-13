@@ -16,7 +16,7 @@
 //		game.Camera{X: f.x, Y: f.y, Zoom: 3}.Draw(p, r, func() { drawWorld(p) })
 //	}
 //
-//	ui.View(func() { game.View(f).Style(s.Width(s.Fill), s.Height(s.Fill)) })
+//	ui.View(func(c *ui.Context) { game.View(c, f).Fill() })
 package game
 
 import (
@@ -130,10 +130,11 @@ func (in *Input) releaseAll() {
 
 // loop is what a View keeps from frame to frame.
 type loop struct {
-	game Game
-	in   *Input
-	last time.Time
-	lag  time.Duration
+	game      Game
+	in        *Input
+	last      time.Time
+	lag       time.Duration
+	wantFocus bool
 }
 
 func (l *loop) rate() int {
@@ -143,40 +144,34 @@ func (l *loop) rate() int {
 	return Rate
 }
 
-// key notes a key pressed or let go of, and reports whether the game
-// takes it.
-func (l *loop) key(ev ui.KeyEvent, down bool) bool {
+func (l *loop) input(ev ui.InputEvent) bool {
 	in := l.in
-	if down && ev.Mods&(ui.Super|ui.Ctrl|ui.Alt) != 0 {
-		return false // the menus' shortcuts
-	}
-	k := ev.Physical
-	if k == ui.KeyUnknown {
-		k = ev.Key
-	}
-	if k == ui.KeyUnknown {
-		return false // a modifier on its own, or a key of no name
-	}
-	if down {
-		if !ev.Repeat && !in.down[k] {
-			in.pressed[k] = true
-		}
-		in.down[k] = true
-	} else if in.down[k] {
-		in.released[k] = true
-		delete(in.down, k)
-	}
-	return true
-}
-
-// pointer notes the pointer's presses, moves and releases.
-func (l *loop) pointer(ev ui.PointerEvent) {
-	in := l.in
-	in.x, in.y = ev.X, ev.Y
 	switch ev.Kind {
-	case ui.PointerPress, ui.PointerRelease, ui.PointerCancel:
+	case ui.InputKeyDown, ui.InputKeyUp:
+		if ev.Mods&(ui.Super|ui.Ctrl|ui.Alt) != 0 && ev.Kind == ui.InputKeyDown {
+			return false // the menus' shortcuts
+		}
+		k := ev.PhysicalKey
+		if k == ui.KeyUnknown {
+			k = ev.Key
+		}
+		if k == ui.KeyUnknown {
+			return false // a modifier on its own, or a key of no name
+		}
+		if ev.Kind == ui.InputKeyDown {
+			if !ev.Repeat && !in.down[k] {
+				in.pressed[k] = true
+			}
+			in.down[k] = true
+		} else if in.down[k] {
+			in.released[k] = true
+			delete(in.down, k)
+		}
+		return true
+	case ui.InputPointerDown, ui.InputPointerUp:
+		in.x, in.y = ev.X, ev.Y
 		if ev.Button >= 0 && ev.Button < 3 {
-			down := ev.Kind == ui.PointerPress
+			down := ev.Kind == ui.InputPointerDown
 			if down && !in.buttons[ev.Button] {
 				in.bPressed[ev.Button] = true
 			} else if !down && in.buttons[ev.Button] {
@@ -184,9 +179,20 @@ func (l *loop) pointer(ev ui.PointerEvent) {
 			}
 			in.buttons[ev.Button] = down
 		}
-	case ui.PointerMove:
+		if ev.Kind == ui.InputPointerDown {
+			l.wantFocus = true
+		}
+		return true
+	case ui.InputPointerMove:
+		in.x, in.y = ev.X, ev.Y
 		in.inside = ev.X >= 0 && ev.Y >= 0 && ev.X < in.w && ev.Y < in.h
+		return true
+	case ui.InputScroll:
+		in.wheelX += ev.DX
+		in.wheelY += ev.DY
+		return true
 	}
+	return false
 }
 
 func (l *loop) draw(p *ui.Painter, r ui.Rect) {
@@ -207,43 +213,31 @@ func (l *loop) draw(p *ui.Painter, r ui.Rect) {
 	l.game.Draw(p, r, float64(l.lag)/float64(step))
 }
 
+type loopKey struct{}
+
 // frameTime returns the time of the frame p paints; tests replace it.
 var frameTime = func(p *ui.Painter) time.Time { return p.Now() }
 
 // View creates an element that runs g: Update in fixed steps of the game's
 // rate, with the keys, pointer and wheel the element takes as Input, and
-// Draw every frame, as long as it shows (ui.Painter.AnimationFrame): a
-// frame runs no binding and lays nothing out. It takes the keyboard focus
-// as it appears and when clicked, and the platform lets go of the keys held
-// as the window loses the keyboard. Size it as any element, with its Style:
+// Draw every frame, as long as it shows. It takes the keyboard focus as it
+// appears and when clicked, and lets go of what was held when the window
+// loses the keyboard. Size it as any element, as with Fill:
 //
-//	game.View(g).Style(s.Width(s.Fill), s.Height(s.Fill))
-func View(g Game) ui.Element {
-	l := &loop{game: g, in: newInput()}
-	e := ui.Box().Focusable()
-	e.OnKey(func(ev ui.KeyEvent) bool { return l.key(ev, true) })
-	e.OnKeyUp(func(ev ui.KeyEvent) bool { return l.key(ev, false) })
-	e.OnFocus(func(in bool) {
-		l.in.focused = in
-		if !in {
-			l.in.releaseAll()
-		}
-	})
-	e.OnPointer(l.pointer)
-	e.OnPointerMove(func(x, y float32) { l.pointer(ui.PointerEvent{Kind: ui.PointerMove, X: x, Y: y}) })
-	e.OnHover(func(in bool) {
-		if !in {
-			l.in.inside = false
-		}
-	})
-	e.OnScroll(func(ev ui.ScrollEvent) bool {
-		l.in.wheelX += ev.DX
-		l.in.wheelY += ev.DY
-		return true
-	})
-	e.Draw(l.draw)
-	e.Focus()
-	return e
+//	game.View(c, g).Fill()
+func View(c *ui.Context, g Game) ui.Element {
+	e := ui.Box(c).Focusable().AutoFocus()
+	l := *ui.Local(e, loopKey{}, func() *loop { return &loop{in: newInput()} })
+	l.game = g
+	if l.wantFocus {
+		l.wantFocus = false
+		e.Focus()
+	}
+	l.in.focused = e.Focused()
+	if !l.in.focused {
+		l.in.releaseAll()
+	}
+	return e.HandleInput(l.input).Draw(l.draw)
 }
 
 // IntegerFit returns where a canvas of w×h pixels shows in r as large as
@@ -288,24 +282,15 @@ func (cam Camera) zoom() float32 {
 }
 
 // Transform returns the transform from the world to the window, for the
-// view r: Painter.Transform(cam.Transform(r), draw). Draw is that,
-// snapped and clipped.
-func (cam Camera) Transform(r ui.Rect) ui.Matrix {
+// view r, with the origin (0, 0): Painter.Transform(cam.Transform(r), 0, 0,
+// draw). Draw is that, snapped and clipped.
+func (cam Camera) Transform(r ui.Rect) ui.Transform {
 	z := cam.zoom()
-	t := translation(-cam.X, -cam.Y)
+	t := ui.Translation(-cam.X, -cam.Y)
 	if cam.Rotation != 0 {
-		t = t.Then(rotation(-cam.Rotation))
+		t = t.Then(ui.Rotation(-cam.Rotation))
 	}
-	return t.Then(ui.Matrix{A: z, D: z}).Then(translation(r.X+r.W/2, r.Y+r.H/2))
-}
-
-// translation returns the matrix moving by (x, y).
-func translation(x, y float32) ui.Matrix { return ui.Matrix{A: 1, D: 1, X: x, Y: y} }
-
-// rotation returns the matrix turning by deg degrees clockwise.
-func rotation(deg float32) ui.Matrix {
-	s, c := math.Sincos(float64(deg) * math.Pi / 180)
-	return ui.Matrix{A: float32(c), B: float32(s), C: -float32(s), D: float32(c)}
+	return t.Then(ui.Scaling(z, z)).Then(ui.Translation(r.X+r.W/2, r.Y+r.H/2))
 }
 
 // Draw draws what fn draws in world coordinates through the camera into r,
@@ -319,9 +304,9 @@ func (cam Camera) Draw(p *ui.Painter, r ui.Rect, fn func()) {
 		z := cam.zoom()
 		s := p.Scale()
 		snap := func(v float32) float32 { return float32(math.Round(float64(v*s))) / s }
-		t = ui.Matrix{A: z, D: z, X: snap(r.X + r.W/2 - cam.X*z), Y: snap(r.Y + r.H/2 - cam.Y*z)}
+		t = ui.Scaling(z, z).Then(ui.Translation(snap(r.X+r.W/2-cam.X*z), snap(r.Y+r.H/2-cam.Y*z)))
 	}
-	p.Clip(r, 0, func() { p.Transform(t, fn) })
+	p.Clip(r, 0, func() { p.Transform(t, 0, 0, fn) })
 }
 
 // ToWorld returns the world's point at x, y of the view r, from its

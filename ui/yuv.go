@@ -73,7 +73,7 @@ const (
 // matrix it does not know.
 func (b *Bitmap) UpdateYUV(img *YUVImage) {
 	if b.img.Scene != nil {
-		return // an effect's layer, which the engine draws
+		return // a canvas's: Canvas.Draw draws it
 	}
 	s := img.surface(&b.chroma)
 	w, h := img.Width, img.Height

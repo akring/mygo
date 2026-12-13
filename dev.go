@@ -1,9 +1,6 @@
 package mygo
 
-import (
-	"os"
-	"sync/atomic"
-)
+import "os"
 
 // production is set to "1" by `mygo build` through
 // -ldflags "-X github.com/egoist/mygo.production=1".
@@ -20,27 +17,14 @@ func IsDev() bool {
 }
 
 // devLaunched tells that `mygo dev` launched the app, which it does with
-// MYGO_DEV=1: App.Relaunch then has mygo dev start it again, and the app comes
-// back as it was (KeepState). It is atomic: inDevelopment and the crash
-// logger read it off the main thread.
-var devLaunched atomic.Bool
+// MYGO_DEV=1: App.Relaunch then has mygo dev start it again.
+var devLaunched = devMarker()
 
-func init() { takeDevMarker() }
-
-// takeDevMarker takes the variable, which isn't meant for child processes. It
-// runs again as the app starts: Android's host sets the environment after this
-// package's init.
-func takeDevMarker() {
-	// Unset only what's there: unsetting reaches the C environment, where
-	// Android's host may be setting it right now, as the library loads.
-	v, ok := os.LookupEnv("MYGO_DEV")
-	if !ok {
-		return
-	}
+func devMarker() bool {
+	set := os.Getenv("MYGO_DEV") == "1"
+	// Not meant for child processes.
 	os.Unsetenv("MYGO_DEV")
-	if v == "1" && production != "1" {
-		devLaunched.Store(true)
-	}
+	return set && production != "1"
 }
 
 // devRelaunchFile is the file in which `mygo dev` looks for the arguments
@@ -64,7 +48,4 @@ var devBackground = func() bool {
 }()
 
 // launchedByDev reports whether `mygo dev` launched the app.
-func launchedByDev() bool {
-	takeDevMarker()
-	return devLaunched.Load()
-}
+func launchedByDev() bool { return devLaunched }

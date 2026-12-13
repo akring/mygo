@@ -13,16 +13,15 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 // GhosttyTheme returns a theme of Ghostty's by its name, as Ghostty's
 // theme option takes it ("Catppuccin Mocha", "Dracula", "Rose Pine
 // Dawn"…): a theme file of the user's in Ghostty's themes directory
 // ($XDG_CONFIG_HOME/ghostty/themes, ~/.config/ghostty/themes by
-// default, and %LOCALAPPDATA%\ghostty\themes before it on Windows),
-// else one of the themes Ghostty ships, which the plugin carries, of any
-// case; or the theme file a path names. Each call returns
+// default), else one of the themes Ghostty ships, which the plugin
+// carries, of any case; or the theme file a path names. Each call returns
 // a new Theme.
 func GhosttyTheme(name string) (*Theme, error) {
 	if filepath.IsAbs(name) {
@@ -31,7 +30,7 @@ func GhosttyTheme(name string) (*Theme, error) {
 	if name == "" || strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
 		return nil, fmt.Errorf("terminal: %q names no theme of Ghostty's", name)
 	}
-	for _, dir := range ghosttyThemesDirs() {
+	if dir := ghosttyThemesDir(); dir != "" {
 		th, err := readGhosttyTheme(filepath.Join(dir, name))
 		if !errors.Is(err, fs.ErrNotExist) {
 			return th, err
@@ -54,7 +53,7 @@ func GhosttyThemes() []string {
 	for _, t := range ghosttyThemes {
 		names = append(names, t.name)
 	}
-	for _, dir := range ghosttyThemesDirs() {
+	if dir := ghosttyThemesDir(); dir != "" {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
 			if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
@@ -71,31 +70,21 @@ func GhosttyThemes() []string {
 	return slices.Compact(names)
 }
 
-// ghosttyThemesDirs returns the directories of the user's themes of
-// Ghostty, first to last: $XDG_CONFIG_HOME/ghostty/themes when it is set,
-// else ~/.config/ghostty/themes, which Windows reads after
-// %LOCALAPPDATA%\ghostty\themes.
-func ghosttyThemesDirs() []string {
-	home, _ := os.UserHomeDir()
-	return ghosttyThemesDirsOn(runtime.GOOS, os.Getenv, home)
-}
-
-func ghosttyThemesDirsOn(goos string, getenv func(string) string, home string) []string {
-	var dirs []string
-	if dir := getenv("XDG_CONFIG_HOME"); dir != "" {
-		dirs = append(dirs, dir)
-	} else {
-		if dir := getenv("LOCALAPPDATA"); dir != "" && goos == "windows" {
-			dirs = append(dirs, dir)
-		}
-		if home != "" {
-			dirs = append(dirs, filepath.Join(home, ".config"))
-		}
+// ghosttyThemesDir returns the directory of the user's themes of Ghostty,
+// as Ghostty finds it.
+func ghosttyThemesDir() string {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" && runtime.GOOS == "windows" {
+		dir = os.Getenv("LOCALAPPDATA")
 	}
-	for i, dir := range dirs {
-		dirs[i] = filepath.Join(dir, "ghostty", "themes")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		dir = filepath.Join(home, ".config")
 	}
-	return dirs
+	return filepath.Join(dir, "ghostty", "themes")
 }
 
 func readGhosttyTheme(path string) (*Theme, error) {
@@ -147,7 +136,7 @@ func ParseGhosttyTheme(data []byte) (*Theme, error) {
 		if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
 			value = value[1 : len(value)-1]
 		}
-		var dst *style.Color
+		var dst *ui.Color
 		switch key {
 		case "background":
 			dst = &th.Background
@@ -183,7 +172,7 @@ func ParseGhosttyTheme(data []byte) (*Theme, error) {
 			continue
 		}
 		if value == "" || value == "cell-foreground" || value == "cell-background" {
-			*dst, set[key] = style.Color{}, false
+			*dst, set[key] = ui.Color{}, false
 			continue
 		}
 		c, ok := parseHexColor(value)
@@ -215,24 +204,24 @@ func ParseGhosttyTheme(data []byte) (*Theme, error) {
 
 // parseHexColor parses a color as Ghostty does in hex: #rgb, #rrggbb,
 // #rrrgggbbb or #rrrrggggbbbb, or the first two without #.
-func parseHexColor(s string) (style.Color, bool) {
+func parseHexColor(s string) (ui.Color, bool) {
 	hex, ok := strings.CutPrefix(s, "#")
 	if !ok && len(hex) != 3 && len(hex) != 6 {
-		return style.Color{}, false
+		return ui.Color{}, false
 	}
 	if len(hex) == 0 || len(hex)%3 != 0 || len(hex) > 12 {
-		return style.Color{}, false
+		return ui.Color{}, false
 	}
 	w := len(hex) / 3
 	var rgb [3]uint8
 	for i := range rgb {
 		v, err := strconv.ParseUint(hex[i*w:(i+1)*w], 16, 16)
 		if err != nil {
-			return style.Color{}, false
+			return ui.Color{}, false
 		}
 		rgb[i] = uint8(v * 255 / (1<<(4*w) - 1))
 	}
-	return style.RGB(rgb[0], rgb[1], rgb[2]), true
+	return ui.RGB(rgb[0], rgb[1], rgb[2]), true
 }
 
 // ghosttyTheme is a theme Ghostty ships: the palette's 16 colors, then the
@@ -244,9 +233,9 @@ type ghosttyTheme struct {
 }
 
 func (t *ghosttyTheme) theme() *Theme {
-	c := func(i int) style.Color {
+	c := func(i int) ui.Color {
 		v := t.colors[i]
-		return style.RGB(uint8(v>>16), uint8(v>>8), uint8(v))
+		return ui.RGB(uint8(v>>16), uint8(v>>8), uint8(v))
 	}
 	th := &Theme{
 		Background: c(16), Foreground: c(17),

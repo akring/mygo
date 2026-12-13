@@ -75,7 +75,7 @@ func parseBlocks(lines []string) []Block {
 	var para []string
 	flush := func() {
 		if len(para) > 0 {
-			blocks = append(blocks, Block{Kind: Paragraph, Inlines: parseInline(strings.Join(para, "\n"), 0)})
+			blocks = append(blocks, Block{Kind: Paragraph, Inlines: parseInline(strings.Join(para, "\n"))})
 			para = nil
 		}
 	}
@@ -99,7 +99,7 @@ func parseBlocks(lines []string) []Block {
 			flush()
 			n := heading(trimmed)
 			text := strings.TrimRight(strings.TrimSpace(trimmed[n:]), "#")
-			blocks = append(blocks, Block{Kind: Heading, Level: n, Inlines: parseInline(strings.TrimSpace(text), 0)})
+			blocks = append(blocks, Block{Kind: Heading, Level: n, Inlines: parseInline(strings.TrimSpace(text))})
 			i++
 		case isRule(trimmed):
 			flush()
@@ -259,11 +259,6 @@ func isRule(t string) bool {
 	return n >= 3
 }
 
-// maxInlineDepth bounds how deep links and emphasis may nest:
-// past it the rest is text. It also bounds parseLink's bracket
-// scan, so bracket floods bail early instead of rescanning per '['.
-const maxInlineDepth = 32
-
 // inlines collects the inlines of a text, merging runs of text.
 type inlines []Inline
 
@@ -292,10 +287,7 @@ func (in *inlines) link(href string, children []Inline) {
 }
 
 // parseInline parses the text of a paragraph or heading.
-func parseInline(s string, depth int) []Inline {
-	if depth >= maxInlineDepth {
-		return []Inline{{Kind: Text, Text: s}}
-	}
+func parseInline(s string) []Inline {
 	var in inlines
 	for i := 0; i < len(s); {
 		c := s[i]
@@ -330,7 +322,7 @@ func parseInline(s string, depth int) []Inline {
 				if image {
 					children = []Inline{{Kind: Text, Text: text}}
 				} else {
-					children = parseInline(text, depth+1)
+					children = parseInline(text)
 				}
 				in.link(href, children)
 				i = start + n
@@ -357,7 +349,7 @@ func parseInline(s string, depth int) []Inline {
 					if n == 2 {
 						kind = Strong
 					}
-					in = append(in, Inline{Kind: kind, Children: parseInline(rest[:end], depth+1)})
+					in = append(in, Inline{Kind: kind, Children: parseInline(rest[:end])})
 					i += n + end + n
 					continue
 				}
@@ -396,9 +388,6 @@ func parseLink(s string) (text, href string, n int, ok bool) {
 			i++
 		case '[':
 			depth++
-			if depth > maxInlineDepth {
-				return "", "", 0, false
-			}
 		case ']':
 			if depth--; depth == 0 {
 				end = i

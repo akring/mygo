@@ -1,4 +1,4 @@
-//go:build darwin && !ios
+//go:build darwin
 
 package darwin
 
@@ -44,12 +44,11 @@ var (
 	regionGlobal, regionLocal           id
 	regionMovedGlobal, regionMovedLocal objc.Block
 	regionBlocksMade                    bool
-	// inputRegionMoved is (*window).followPointer, inputRegionShown
-	// (*window).syncInputRegion and inputRegionClosed
-	// (*window).closeInputRegion once the app set an input region, for what
-	// every app has, the window's delegate, Show, cleanup and
+	// inputRegionMoved is (*window).followPointer and inputRegionClosed
+	// (*window).closeInputRegion once the app set an input region, for
+	// what every app has, the window's delegate, cleanup and
 	// SetIgnoreMouseEvents, to call.
-	inputRegionMoved, inputRegionShown, inputRegionClosed func(w *window)
+	inputRegionMoved, inputRegionClosed func(w *window)
 )
 
 // regionTracking is the options of the tracking area that asks for the
@@ -63,13 +62,13 @@ func (w *window) SetIgnoreMouseEvents(v bool) {
 	w.ignoreMouse = v
 	w.ignoring = v
 	send(w.win, "setIgnoresMouseEvents:", boolArg(v))
-	if inputRegionShown != nil {
-		inputRegionShown(w) // false gives the region back the mouse
+	if inputRegionMoved != nil {
+		inputRegionMoved(w) // false gives the region back the mouse
 	}
 }
 
 func (w *window) SetInputRegion(region []platform.Rect) {
-	inputRegionMoved, inputRegionShown, inputRegionClosed = (*window).followPointer, (*window).syncInputRegion, (*window).closeInputRegion
+	inputRegionMoved, inputRegionClosed = (*window).followPointer, (*window).closeInputRegion
 	had := w.inputRegion != nil
 	w.inputRegion = region
 	switch {
@@ -86,12 +85,6 @@ func (w *window) SetInputRegion(region []platform.Rect) {
 			send(w.win, "setIgnoresMouseEvents:", boolArg(false))
 		}
 	}
-	w.syncInputRegion()
-}
-
-// syncInputRegion has the monitors watch the pointer, or not, as w shows
-// or hides, and w follow it.
-func (w *window) syncInputRegion() {
 	w.b.watchInputRegions()
 	w.followPointer()
 }
@@ -132,14 +125,12 @@ func (w *window) followPointer() {
 	}
 }
 
-// watchInputRegions has the monitors watch the pointer while a window with
-// an input region shows and takes the mouse, and removes them otherwise:
-// the global monitor wakes the app at each move of the pointer over other
-// apps.
+// watchInputRegions has the monitors watch the pointer while a window has
+// an input region, and removes them once none has.
 func (b *Backend) watchInputRegions() {
 	regions := false
 	for _, w := range b.byNSWindow {
-		if w.inputRegion != nil && !w.ignoreMouse && w.onScreen() {
+		if w.inputRegion != nil && !w.closed {
 			regions = true
 			break
 		}

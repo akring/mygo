@@ -1,24 +1,16 @@
-//go:build !darwin && !windows
+//go:build !darwin
 
 package main
 
-import (
-	"errors"
-	"runtime"
-	"time"
-)
+import "errors"
 
 // usage is what a process has used up to now.
 type usage struct {
-	cpu             time.Duration
+	cpu             int64
 	footprint, peak uint64
 }
 
-// usageOf is implemented on macOS and Windows.
-func usageOf(int) (usage, error) { return usage{}, errors.New("the comparison runs on macOS or Windows") }
+// usageOf is macOS's only, for now: the comparison runs on macOS.
+func usageOf(int) (usage, error) { return usage{}, errors.New("the comparison runs on macOS") }
 
 func windowOnScreen(int) bool { return false }
-
-func machine() Machine {
-	return Machine{OS: runtime.GOOS, CPUs: runtime.NumCPU()}
-}

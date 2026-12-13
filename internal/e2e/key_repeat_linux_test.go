@@ -1,4 +1,4 @@
-//go:build linux && !android && (amd64 || arm64)
+//go:build linux && (amd64 || arm64)
 
 package e2e
 
@@ -18,23 +18,17 @@ func TestShortcutRepeatedGTK(t *testing.T) {
 	var mu sync.Mutex
 	var seen []bool
 	frames := make(chan struct{}, 1)
-	view := func() {
-		ui.Box().Style(fill).Focusable().OnKey(func(k ui.KeyEvent) bool {
-			if k.Key != ui.KeyUp || k.Mods != 0 {
-				return false
-			}
+	view := func(c *ui.Context) {
+		if c.Shortcut(0, ui.KeyUp) {
 			mu.Lock()
-			seen = append(seen, k.Repeat)
+			seen = append(seen, c.ShortcutRepeated())
 			mu.Unlock()
-			return true
-		}).Draw(func(*ui.Painter, ui.Rect) {
-			select {
-			case frames <- struct{}{}:
-			default:
-			}
-		}).Children(func() {
-			ui.Text("hold Up")
-		}).Focus()
+		}
+		ui.Text(c, "hold Up")
+		select {
+		case frames <- struct{}{}:
+		default:
+		}
 	}
 	w := newWindow(t, mygo.WindowOptions{Title: "Key repeat", Width: 300, Height: 200, Content: ui.View(view)})
 	<-frames

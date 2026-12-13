@@ -26,7 +26,7 @@ type openableSource struct {
 }
 
 // canOpenSource reports whether the file of a source location can open,
-// looking only when the location changes.
+// looking only when the location changes: the panel is built every frame.
 func (in *inspector) canOpenSource(source string) bool {
 	if in.openable.source != source {
 		file, _ := splitSource(source)
@@ -42,26 +42,20 @@ func (in *inspector) canOpenSource(source string) bool {
 
 // openSource opens a source location in the editor, and lists in the
 // Issues tab what went wrong.
-func (in *inspector) openSource(source string) {
-	e := in.e
+func (in *inspector) openSource(rt *engine, source string) {
 	file, line := splitSource(source)
 	if s := os.Getenv("MYGO_EDITOR"); needsTerminal(s) {
-		in.warn(fmt.Sprintf("MYGO_EDITOR is %q, which needs a terminal that an app doesn't have: name the command that opens one, with {file} and {line} where they go", s))
+		rt.warn(fmt.Sprintf("MYGO_EDITOR is %q, which needs a terminal that an app doesn't have: name the command that opens one, with {file} and {line} where they go", s))
 	}
 	failed := func(what string, err error) {
-		in.warn(fmt.Sprintf("Couldn't open %s: %s: %v", shortSource(source), what, err))
+		rt.warn(fmt.Sprintf("Couldn't open %s: %s: %v", shortSource(source), what, err))
 	}
 	setting := chooseEditor(os.Getenv)
 	if setting == "" {
-		o, ok := e.host.(fileOpener)
-		if !ok {
-			return
-		}
-		o.openFile(fileURL(file), func(err error) {
+		rt.host.openURL(fileURL(file), func(err error) {
 			if err != nil {
-				e.host.post(func() {
-					e.handle(func() { failed("no editor is set in MYGO_EDITOR, and the default application failed", err) })
-				})
+				failed("no editor is set in MYGO_EDITOR, and the default application failed", err)
+				rt.requestFrame()
 			}
 		})
 		return
@@ -69,29 +63,15 @@ func (in *inspector) openSource(source string) {
 	name, args := editorCommand(setting, file, line)
 	err := startEditor(name, args, func(err error) {
 		if err != nil {
-			e.host.post(func() { e.handle(func() { failed(setting, err) }) })
+			rt.host.post(func() {
+				failed(setting, err)
+				rt.requestFrame()
+			})
 		}
 	})
 	if err != nil {
 		failed(setting, err)
 	}
-}
-
-// fileOpener is a host that opens a file in the system's application for
-// it, telling done whether it could: a window's, or a Tester's.
-type fileOpener interface {
-	openFile(url string, done func(error))
-}
-
-func (h *windowHost) openFile(url string, done func(error)) {
-	if h.conn.OpenURL != nil {
-		h.conn.OpenURL(url, done)
-	}
-}
-
-// shortSource returns a source location by its file's name alone.
-func shortSource(source string) string {
-	return source[strings.LastIndexAny(source, `/\`)+1:]
 }
 
 // splitSource splits a location as callSite gives it, file:line. The file

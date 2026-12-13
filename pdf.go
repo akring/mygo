@@ -59,29 +59,20 @@ func (p *Page) PrintToPDF(opts PDFOptions) ([]byte, error) {
 		MarginTop: m.Top, MarginRight: m.Right, MarginBottom: m.Bottom, MarginLeft: m.Left,
 		Background: opts.Background,
 	}
+	type result struct {
+		pdf []byte
+		err error
+	}
+	ch := make(chan result, 1)
+	p.w.do(func(n platform.Window) {
+		n.PrintToPDF(pdfOpts, func(pdf []byte, err error) { deliver(ch, result{pdf, err}) })
+	})
 	if p.w.IsDestroyed() {
 		return nil, errDestroyed
 	}
-	var pdf []byte
-	r := nativeCall(func(done func(nativeResult)) {
-		if p.w.IsDestroyed() {
-			done(nativeResult{err: errDestroyed})
-			return
-		}
-		ran := false
-		p.w.do(func(n platform.Window) {
-			ran = true
-			n.PrintToPDF(pdfOpts, func(b []byte, err error) {
-				pdf = b
-				done(nativeResult{err: err})
-			})
-		})
-		if !ran {
-			done(nativeResult{err: errDestroyed})
-		}
-	})
+	r := await(ch)
 	if r.err != nil {
 		return nil, r.err
 	}
-	return fixPrintedPDF(pdf), nil
+	return fixPrintedPDF(r.pdf), nil
 }

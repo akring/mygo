@@ -1,4 +1,4 @@
-//go:build linux && !android && (amd64 || arm64) && !android
+//go:build linux && (amd64 || arm64)
 
 package mygo
 
@@ -11,10 +11,6 @@ func newBackend() platform.Backend { return linux.New() }
 
 func linkContentRules() { linux.LinkContentRules() }
 
-func linkDownloadControls(progress platform.DownloadProgress) func(platform.Page, string, string, platform.DownloadAction) error {
-	return linux.LinkDownloadControls(progress)
-}
-
 func linkNowPlaying() { linux.LinkNowPlaying() }
 
 func linkNotificationImages() { linux.LinkNotificationImages() }
@@ -24,9 +20,3 @@ func linkMenuIcons() { linux.LinkMenuIcons() }
 func linkContextMenus() { linux.LinkContextMenus() }
 
 func linkDMABUFProbe() { linux.LinkDMABUFProbe() }
-
-func linkTrays() { linux.LinkTrays() }
-
-var openProxyStore = linux.NewProxyDataStore
-
-func supportsSessionProxy() bool { return true }

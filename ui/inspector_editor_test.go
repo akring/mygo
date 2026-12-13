@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -123,24 +122,18 @@ func TestChooseEditor(t *testing.T) {
 }
 
 // sourced returns an open inspector with an element chosen whose source is
-// the location given: source skips package ui, so its tests can't have
-// one.
-func sourced(t *testing.T, source string) (*Tester, *inspector) {
+// the location given: callSite skips package ui, so tests can't have one.
+func sourced(t *testing.T, source string) *Tester {
 	t.Helper()
-	var box Element
-	tt, in := inspected(func() {
-		Column().Ref(&box).Children(func() { Text("Inside") })
+	var tt *Tester
+	tt, _ = inspected(func(c *context) {
+		coreColumn(c).Key("box").Children(func() { coreText(c, "Inside") })
+		c.rt.insp.source = source
 	})
-	in.sourceOf = func(id nodeID) string {
-		if id == box.id {
-			return source
-		}
-		return ""
-	}
-	openInspector(tt, in)
-	handle(func() { in.choose(box.id) })
+	openInspector(tt)
+	chooseKeyed(t, tt, "box")
 	tt.Frame()
-	return tt, in
+	return tt
 }
 
 // sourceFile returns a file to open, and its location at a line.
@@ -189,19 +182,19 @@ func TestInspectorOpensTheEditor(t *testing.T) {
 	t.Setenv("MYGO_TEST_EDITOR_OUT", out)
 	t.Setenv("MYGO_EDITOR", fmt.Sprintf(`"%s" -test.run=^TestEditorHelper$ -- {file} {line}`, exe))
 	file, source := sourceFile(t, "main.go")
-	tt, _ := sourced(t, source)
+	tt := sourced(t, source)
 
 	if err := tt.Click("main.go:42"); err != nil {
 		t.Fatal(err)
 	}
-	// Wait for the file to read, not only to exist: on Windows another
-	// process, such as an antivirus scanning the new file, can hold it open
-	// for a moment after the helper renamed it into place.
-	var got []byte
 	wait.Until(t, "the editor to run", func() bool {
-		got, err = os.ReadFile(out)
+		_, err := os.Stat(out)
 		return err == nil
 	})
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if want := file + "\n42"; string(got) != want {
 		t.Errorf("the editor got %q, want %q", got, want)
 	}
@@ -218,15 +211,15 @@ func TestInspectorOpensTheDefaultApplication(t *testing.T) {
 	noEditors(t)
 	t.Setenv("EDITOR", "vim")
 	file, source := sourceFile(t, "main.go")
-	tt, in := sourced(t, source)
+	tt := sourced(t, source)
 	if err := tt.Click("main.go:42"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := tt.OpenedURLs(), []string{fileURL(file)}; !slices.Equal(got, want) {
 		t.Errorf("opened %q, want %q", got, want)
 	}
-	if n := len(in.warnings); n != 0 {
-		t.Errorf("warned: %q", in.warnings)
+	if n := len(tt.rt.warnings); n != 0 {
+		t.Errorf("warned: %q", tt.rt.warnings)
 	}
 
 	tt.FailOpenURL(fmt.Errorf("no application"))
@@ -234,8 +227,8 @@ func TestInspectorOpensTheDefaultApplication(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if n := len(in.warnings); n != 1 || !strings.Contains(in.warnings[0], "no application") {
-		t.Errorf("warnings: %q", in.warnings)
+	if n := len(tt.rt.warnings); n != 1 || !strings.Contains(tt.rt.warnings[0], "no application") {
+		t.Errorf("warnings: %q", tt.rt.warnings)
 	}
 }
 
@@ -247,11 +240,11 @@ func TestInspectorWarnsOfEditors(t *testing.T) {
 	noEditors(t)
 	t.Setenv("MYGO_EDITOR", "mygo-no-such-editor")
 	_, source := sourceFile(t, "main.go")
-	tt, in := sourced(t, source)
+	tt := sourced(t, source)
 	if err := tt.Click("main.go:42"); err != nil {
 		t.Fatal(err)
 	}
-	if w := in.warnings; len(w) != 1 || !strings.Contains(w[0], "mygo-no-such-editor") {
+	if w := tt.rt.warnings; len(w) != 1 || !strings.Contains(w[0], "mygo-no-such-editor") {
 		t.Errorf("warnings: %q", w)
 	}
 
@@ -259,7 +252,7 @@ func TestInspectorWarnsOfEditors(t *testing.T) {
 	if err := tt.Click("main.go:42"); err != nil {
 		t.Fatal(err)
 	}
-	if w := in.warnings; len(w) != 2 || !strings.Contains(w[1], "needs a terminal") {
+	if w := tt.rt.warnings; len(w) != 2 || !strings.Contains(w[1], "needs a terminal") {
 		t.Errorf("warnings: %q", w)
 	}
 	if got := tt.OpenedURLs(); len(got) != 1 {
@@ -270,12 +263,22 @@ func TestInspectorWarnsOfEditors(t *testing.T) {
 // A path that isn't a file here, as -trimpath gives, doesn't look like a link.
 func TestInspectorSourceWithoutAFile(t *testing.T) {
 	noEditors(t)
-	tt, in := sourced(t, "example.com/app/main.go:42")
-	link := tt.find("main.go:42")
-	if link == 0 {
+	tt := sourced(t, "example.com/app/main.go:42")
+	var link *node
+	var walk func(e *node)
+	walk = func(e *node) {
+		if e.kind == kindText && e.text == "main.go:42" {
+			link = e
+		}
+		for c := e.first; c != nil; c = c.next {
+			walk(c)
+		}
+	}
+	walk(tt.rt.c.root)
+	if link == nil {
 		t.Fatalf("no location: %q", tt.Texts())
 	}
-	if x := tt.e.ext[link]; x != nil && x.role == RoleLink {
+	if link.role == RoleLink {
 		t.Error("a location that isn't a file is a link")
 	}
 	if err := tt.Click("main.go:42"); err != nil {
@@ -284,67 +287,7 @@ func TestInspectorSourceWithoutAFile(t *testing.T) {
 	if got := tt.OpenedURLs(); len(got) != 0 {
 		t.Errorf("opened %q", got)
 	}
-	if w := in.warnings; len(w) != 0 {
+	if w := tt.rt.warnings; len(w) != 0 {
 		t.Errorf("warnings: %q", w)
-	}
-}
-
-// The making of an element is noted cheaply, as return addresses deep
-// enough to reach the code that made it, here the test's view.
-func TestInspectorNotesWhereElementsAreMade(t *testing.T) {
-	show := NewSignal(false)
-	var box Element
-	tt, in := inspected(func() {
-		Show(show, func() {
-			Column().Ref(&box).Children(func() { Text("Inside") })
-		})
-	})
-	show.Set(true)
-	tt.Frame()
-	s := in.src[box.id]
-	if s.gen != tt.e.n(box.id).gen || s.n == 0 {
-		t.Fatalf("not noted: %+v", s)
-	}
-	found := false
-	frames := runtime.CallersFrames(s.pc[:s.n])
-	for {
-		f, more := frames.Next()
-		if strings.HasPrefix(f.Function, "github.com/egoist/mygo/ui.TestInspectorNotesWhereElementsAreMade") {
-			found = true
-		}
-		if !more {
-			break
-		}
-	}
-	if !found {
-		t.Errorf("the view that made it is not among the calls noted")
-	}
-	// Made in package ui's own code, here a test, it has no location.
-	if src := in.source(box.id); src != "" {
-		t.Errorf("source %q", src)
-	}
-}
-
-func BenchmarkMakeWithDevTools(b *testing.B) {
-	for _, dev := range []bool{false, true} {
-		b.Run(fmt.Sprint(dev), func(b *testing.B) {
-			n := NewSignal(0)
-			tt := NewTester(func() {
-				Dynamic(func() {
-					for i := range n.Get() {
-						Box().Children(func() { Textf("%d", i) })
-					}
-				})
-			}, 400, 400)
-			if dev {
-				newInspector(tt.e)
-			}
-			for b.Loop() {
-				n.Set(1000)
-				tt.Frame()
-				n.Set(0)
-				tt.Frame()
-			}
-		})
 	}
 }

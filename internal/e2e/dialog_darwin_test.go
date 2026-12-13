@@ -1,4 +1,4 @@
-//go:build darwin && !ios
+//go:build darwin
 
 package e2e
 
@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/internal/darwin"
 	"github.com/egoist/mygo/internal/wait"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -49,15 +48,13 @@ func TestDialogFromClick(t *testing.T) {
 			var w *mygo.Window // main thread only
 			var frames atomic.Int32
 			var clicked, returned atomic.Bool
-			var root ui.Element // main thread only
-			view := func() {
-				root = ui.Box().Draw(countFrames(&frames)).Children(func() {
-					ui.Button("Show").Style(s.Width(120), s.Height(30)).OnClick(func() {
-						clicked.Store(true)
-						tc.show(w)
-						returned.Store(true)
-					})
-				})
+			view := func(c *ui.Context) {
+				frames.Add(1)
+				if ui.Button(c, "Show").Width(120).Height(30).Clicked() {
+					clicked.Store(true)
+					tc.show(w)
+					returned.Store(true)
+				}
 			}
 			var handle uintptr
 			mygo.RunOnMain(func() {
@@ -70,14 +67,8 @@ func TestDialogFromClick(t *testing.T) {
 			// Frames pause, so that the click's frame is one after a pause,
 			// which AppKit drew as it displayed the view.
 			time.Sleep(200 * time.Millisecond)
-			// The button lays out at the top-left of the window. Its
-			// OnClick runs as the click's release is handled, and the
-			// dialog with it: the click returns once the dialog does.
-			clickDone := make(chan struct{})
-			go func() {
-				defer close(clickDone)
-				click(win, 60, 15)
-			}()
+			// The button lays out at the top-left of the window.
+			click(win, 60, 15)
 			eventually(t, "the click", clicked.Load)
 			eventually(t, "the dialog to show", func() bool {
 				var running, shows bool
@@ -93,16 +84,8 @@ func TestDialogFromClick(t *testing.T) {
 				t.Fatal("no dialog to dismiss")
 			}
 			eventually(t, "the dialog to return", returned.Load)
-			eventually(t, "the click to return", func() bool {
-				select {
-				case <-clickDone:
-					return true
-				default:
-					return false
-				}
-			})
 			n := frames.Load()
-			win.Update(func() { root.Repaint() })
+			win.Invalidate()
 			eventually(t, "a frame after the dialog", func() bool { return frames.Load() > n })
 		})
 	}
@@ -134,7 +117,7 @@ func TestMessageButtonRoles(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var w *mygo.Window
 			mygo.RunOnMain(func() {
-				w = mygo.NewWindow(mygo.WindowOptions{Title: "Message keys", Width: 300, Height: 200, Content: ui.View(func() {})})
+				w = mygo.NewWindow(mygo.WindowOptions{Title: "Message keys", Width: 300, Height: 200, Content: ui.View(func(*ui.Context) {})})
 			})
 			t.Cleanup(w.Destroy)
 			eventually(t, "the window to show", w.IsVisible)

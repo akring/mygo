@@ -2,11 +2,13 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/plugins/render"
+	"github.com/egoist/mygo/ui"
 )
 
-// The promo's scenes draw where they should.
+// The promo's scenes draw where they should, and its preview plays it.
 func TestPromo(t *testing.T) {
 	comp := promo(newPluck())
 	bg := [4]uint8{ink.R, ink.G, ink.B, 255}
@@ -37,5 +39,23 @@ func TestPromo(t *testing.T) {
 		if changed != c.drawn {
 			t.Errorf("frame %d: something drawn %v, want %v", c.frame, changed, c.drawn)
 		}
+	}
+
+	player, err := render.NewPlayer(comp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer player.Close()
+	tt := ui.NewTester(func(c *ui.Context) { previewView(c, player) }, 800, 520)
+	if err := tt.Click("Pause"); err != nil {
+		t.Fatal(err)
+	}
+	if player.Playing() {
+		t.Error("playing after Pause")
+	}
+	player.Seek(3 * time.Second)
+	tt.Frame()
+	if !tt.HasText("frame 90") {
+		t.Errorf("after seeking to 3 s: %v", tt.Texts())
 	}
 }

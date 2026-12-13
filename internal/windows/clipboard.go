@@ -100,12 +100,10 @@ func (clipboard) WriteData(data transfer.Data, concealed bool, released func()) 
 func clipboardFormats() ([]transfer.Format, map[transfer.Format]uint16) {
 	var offered []transfer.Format
 	nativeFormats := map[transfer.Format]uint16{}
-	bitmap := clipboardBitmap()
 	add := func(id uint16) {
 		f := oleFormat(id)
 		if id == cfDIB || id == cfDIBV5 {
-			// One bitmap is read as PNG, the one ReadImage reads.
-			f, id = transfer.PNG, bitmap
+			f = transfer.PNG
 		}
 		if f == "" || privateClipboardFormat(f) || strings.ContainsAny(string(f), "\x00\r\n") {
 			return
@@ -298,7 +296,7 @@ func readClipboardRep(f transfer.Format, id uint16) ([]byte, error) {
 		}
 		switch id {
 		case cfUnicodeText:
-			b = []byte(unicodeTextToLF(oleText(b)))
+			b = []byte(oleText(b))
 		case uint16(cfHTML):
 			s := string(b)
 			start, end := htmlOffset(s, "StartFragment:"), htmlOffset(s, "EndFragment:")
@@ -307,10 +305,15 @@ func readClipboardRep(f transfer.Format, id uint16) ([]byte, error) {
 			}
 			b = b[start:end]
 		case cfDIB, cfDIBV5:
-			b, err = dibToPNG(b)
-			if err != nil {
+			img := dibToImage(b)
+			if img == nil {
+				return nil, errors.New("mygo: cannot convert clipboard bitmap")
+			}
+			var encoded bytes.Buffer
+			if err = png.Encode(&encoded, img); err != nil {
 				return nil, err
 			}
+			b = encoded.Bytes()
 		default:
 			if oleRegisteredFormatName(id) == "UniformResourceLocatorW" {
 				b = []byte(oleText(b))
@@ -332,16 +335,4 @@ func readClipboardRep(f transfer.Format, id uint16) ([]byte, error) {
 		}
 	}
 	return b, err
-}
-
-func dibToPNG(data []byte) ([]byte, error) {
-	img := dibToImage(data)
-	if img == nil {
-		return nil, errors.New("mygo: cannot convert bitmap")
-	}
-	var encoded bytes.Buffer
-	if err := png.Encode(&encoded, img); err != nil {
-		return nil, err
-	}
-	return encoded.Bytes(), nil
 }

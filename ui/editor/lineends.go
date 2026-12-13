@@ -85,20 +85,14 @@ func lf(s string) string {
 
 // newLineEnds returns text as the buffer keeps it, and its line endings.
 func newLineEnds(text string) (string, lineEnds) {
-	t, codes := readAllEnds(text)
-	var e lineEnds
-	e.codes = rope.New(codes)
-	e.count(codes, 1)
-	return t, e
-}
-
-// readAllEnds is readEnds with an explicit code for every break.
-func readAllEnds(text string) (string, string) {
 	t, codes := readEnds(text)
 	if codes == "" {
 		codes = strings.Repeat(string(endLF), strings.Count(t, "\n"))
 	}
-	return t, codes
+	var e lineEnds
+	e.codes = rope.New(codes)
+	e.count(codes, 1)
+	return t, e
 }
 
 // count adds codes to the counts, or takes them off with sign -1.
@@ -200,18 +194,6 @@ func (e lineEnds) dominant() string {
 	return ending(best)
 }
 
-// mixed reports whether the line breaks have more than one ending.
-func (e lineEnds) mixed() bool {
-	lf := e.codes.Len() - e.crlf - e.cr
-	kinds := 0
-	for _, n := range []int{lf, e.crlf, e.cr} {
-		if n > 0 {
-			kinds++
-		}
-	}
-	return kinds > 1
-}
-
 // convert returns e with every line ending code.
 func (e lineEnds) convert(code byte) lineEnds {
 	n := e.codes.Len()
@@ -234,14 +216,20 @@ func writeText(t rope.Text, e lineEnds, w io.Writer) (int64, error) {
 	case lf == 0 && e.crlf == 0:
 		only = "\r"
 	}
-	var codes string // each line's ending, when they differ
-	if only == "" {
-		codes = e.codes.String()
-	}
 	var n int64
 	var err error
+	if only != "" {
+		t.Chunks(0, t.Len(), func(s string) bool {
+			var k int
+			k, err = io.WriteString(w, strings.ReplaceAll(s, "\n", only))
+			n += int64(k)
+			return err == nil
+		})
+		return n, err
+	}
+	codes := e.codes.String()
 	line := 0
-	var buf []byte // a chunk with its endings, reused for each
+	var buf []byte
 	t.Chunks(0, t.Len(), func(s string) bool {
 		buf = buf[:0]
 		for {
@@ -251,24 +239,17 @@ func writeText(t rope.Text, e lineEnds, w io.Writer) (int64, error) {
 				break
 			}
 			buf = append(buf, s[:i]...)
-			end := only
-			if end == "" {
-				c := endLF
-				if line < len(codes) {
-					c = codes[line]
-				}
-				end = ending(c)
-				line++
+			c := endLF
+			if line < len(codes) {
+				c = codes[line]
 			}
-			buf = append(buf, end...)
+			buf = append(buf, ending(c)...)
+			line++
 			s = s[i+1:]
 		}
 		var k int
 		k, err = w.Write(buf)
 		n += int64(k)
-		if err == nil && k != len(buf) {
-			err = io.ErrShortWrite
-		}
 		return err == nil
 	})
 	return n, err

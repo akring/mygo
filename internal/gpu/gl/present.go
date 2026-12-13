@@ -1,4 +1,4 @@
-//go:build (linux && !android && (amd64 || arm64)) || js || android
+//go:build (linux && (amd64 || arm64)) || js
 
 package gl
 
@@ -12,8 +12,8 @@ import (
 var errNoContext = errors.New("gl: no current context")
 
 // Presenter shows frames drawn in memory in the bound framebuffer: what a
-// surface drawing with GL shows when its content draws on the CPU after
-// all, as when the GL renderer fails.
+// GtkGLArea shows when its content draws on the CPU after all, as when the
+// GL renderer fails. GTK shows only what OpenGL draws into a GtkGLArea.
 type Presenter struct {
 	context uintptr
 	tex, fb uint32

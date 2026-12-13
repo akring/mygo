@@ -1,49 +1,55 @@
-//go:build linux && !android && (amd64 || arm64)
+//go:build linux && (amd64 || arm64)
 
 package render
 
 import (
-	"errors"
+	"strings"
 
-	"github.com/egoist/mygo/internal/gpu/vulkan"
+	"github.com/egoist/mygo/internal/gpu/gl"
 	"github.com/egoist/mygo/internal/scene"
 )
 
-// vkDrawer draws frames with Vulkan, without a window, and reads them
-// back from memory the CPU reads.
-type vkDrawer struct {
-	f    *vulkan.Frames
+// glDrawer draws frames with OpenGL in a context of EGL without a
+// display (Mesa's surfaceless platform), current on the rendering thread.
+type glDrawer struct {
+	o    *gl.Offscreen
+	info string
 	pix  []byte
 	w, h int
 }
 
-// newGPUDrawer returns a Vulkan drawer. Where Vulkan has no device on a
-// GPU, Mesa's lavapipe draws on the CPU, slower than MyGo's own CPU
-// renderer, which redraws only what changed: Auto takes that instead, GPU
-// takes lavapipe.
+// newGPUDrawer returns an OpenGL 3.3 drawer, else an OpenGL ES 3.0 one.
+// Mesa without a GPU draws with llvmpipe, on the CPU, slower than MyGo's
+// own CPU renderer, which redraws only what changed: Auto takes that
+// instead, GPU takes llvmpipe.
 func newGPUDrawer(w, h int, required bool) (drawer, error) {
-	f, err := vulkan.NewFrames(w, h, required)
-	if errors.Is(err, vulkan.ErrNoGPU) && !required {
-		return nil, nil
+	var first error
+	for _, es := range []bool{false, true} {
+		o, err := gl.NewOffscreen(es, w, h)
+		if err != nil {
+			if first == nil {
+				first = err
+			}
+			continue
+		}
+		info := o.Info()
+		if soft := strings.Contains(info, "llvmpipe") || strings.Contains(info, "softpipe") || strings.Contains(info, "SwiftShader"); soft && !required {
+			o.Release()
+			return nil, nil
+		}
+		return &glDrawer{o: o, info: info, w: w, h: h}, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	if f.Software() && !required {
-		f.Release()
-		return nil, nil
-	}
-	return &vkDrawer{f: f, w: w, h: h}, nil
+	return nil, first
 }
 
-func (d *vkDrawer) submit(s *scene.Scene) error { return d.f.Draw(s) }
+func (d *glDrawer) submit(s *scene.Scene) error { return d.o.Draw(s) }
 
-func (d *vkDrawer) pixels() ([]byte, error) {
+func (d *glDrawer) pixels() ([]byte, error) {
 	if n := d.w * d.h * 4; len(d.pix) != n {
 		d.pix = make([]byte, n)
 	}
-	return d.pix, d.f.Read(d.pix)
+	return d.pix, d.o.Read(d.pix)
 }
 
-func (d *vkDrawer) name() string { return "Vulkan (" + d.f.Name() + ")" }
-func (d *vkDrawer) release()     { d.f.Release() }
+func (d *glDrawer) name() string { return "OpenGL (" + d.info + ")" }
+func (d *glDrawer) release()     { d.o.Release() }

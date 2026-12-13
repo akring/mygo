@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -49,20 +50,18 @@ func throttlingPageIn(t *testing.T, webView bool, throttling mygo.BackgroundThro
 		waitFor(t, w, "window.ready && frames.length > 2")
 		return w, w.Page()
 	}
-	view := ui.NewSignal[*mygo.WebView](nil)
-	opts.Content = ui.View(func() {
-		ui.Dynamic(func() {
-			if v := view.Get(); v != nil {
-				ui.WebView(v).Style(fill)
-			}
-		})
+	var view atomic.Pointer[mygo.WebView]
+	opts.Content = ui.View(func(c *ui.Context) {
+		if v := view.Load(); v != nil {
+			ui.WebView(c, v).Fill()
+		}
 	})
 	w := newWindow(t, opts)
 	v, err := w.NewWebView(mygo.WebViewOptions{Page: mygo.PageOptions{BackgroundThrottling: throttling}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	mygo.RunOnMain(func() { view.Set(v) })
+	w.Update(func() { view.Store(v) })
 	v.Page().LoadHTML(throttlingPage, "")
 	waitForPage(t, v.Page(), "window.ready && frames.length > 2")
 	return w, v.Page()
@@ -136,7 +135,7 @@ func TestBackgroundThrottling(t *testing.T) {
 			d := mygo.Screen.PrimaryDisplay()
 			cover := mygo.NewWindow(mygo.WindowOptions{Title: "Cover", Frameless: true,
 				X: d.Bounds.X, Y: d.Bounds.Y, Width: d.Bounds.Width, Height: d.Bounds.Height, AlwaysOnTop: true,
-				Content: ui.View(func() { ui.Text("Cover") })})
+				Content: ui.View(func(c *ui.Context) { ui.Text(c, "Cover") })})
 			cover.Focus()
 			eventually(t, "the cover focused", cover.IsFocused)
 			return cover.Destroy

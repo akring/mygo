@@ -4,7 +4,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,14 +15,12 @@ func llm(b *testing.B) string {
 	return string(data)
 }
 
-var scroller = style.Of(style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Scroll))
-
 // BenchmarkViewSteady draws frames of the 50 KB answer shown whole, in a
 // window of 800 by 1000, as nothing changes.
 func BenchmarkViewSteady(b *testing.B) {
 	src := llm(b)
-	tt := ui.NewTester(func() {
-		ui.Column().Style(scroller).Children(func() { View(src, nil) })
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Scroll(c).Fill().Children(func() { View(c, src, nil) })
 	}, 800, 1000)
 	b.ReportAllocs()
 	for b.Loop() {
@@ -37,10 +34,9 @@ func BenchmarkViewSteady(b *testing.B) {
 func BenchmarkViewStream(b *testing.B) {
 	src := llm(b)
 	o := &Options{Reveal: &Reveal{Unit: AtOnce}}
-	text := ui.NewSignal(src[:16])
-	n := 16
-	tt := ui.NewTester(func() {
-		ui.Column().Style(scroller).Children(func() { Stream(text, false, o) })
+	n := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Scroll(c).Fill().Children(func() { Stream(c, src[:n], o) })
 	}, 800, 1000)
 	b.ReportAllocs()
 	for b.Loop() {
@@ -48,7 +44,6 @@ func BenchmarkViewStream(b *testing.B) {
 		if n > len(src) {
 			n = 16
 		}
-		text.Set(src[:n])
 		tt.Frame()
 	}
 }

@@ -28,9 +28,8 @@ export const sourceUrl = `${site.repo}/tree/main/benchmarks`
 export const frameworks = [
   { id: "mygo", label: "MyGo", url: site.repo, color: "var(--bench-mygo)" },
   { id: "gpui", label: "GPUI", url: "https://www.gpui.rs", color: "var(--bench-gpui)" },
-  { id: "nsh", label: "nsh", url: "https://github.com/longbridge/nsh", color: "var(--bench-nsh)" },
-  { id: "zgui", label: "zgui", url: "https://github.com/zortax/zgui", color: "var(--bench-zgui)" },
-  { id: "rune", label: "Rune", url: "https://github.com/anomalyco/rune", color: "var(--bench-rune)" },
+  { id: "gpui-fast", label: "GPUI Fast", url: "https://github.com/longbridge/gpui-fast", color: "var(--bench-gpui-fast)" },
+  { id: "egui", label: "egui", url: "https://github.com/emilk/egui", color: "var(--bench-egui)" },
 ] as const
 
 export type Format = "ms" | "bytes" | "fps" | "percent"

@@ -62,10 +62,6 @@ var (
 	jsCredits = make(chan struct{}, 32)
 	jsErr     error
 
-	// jsRate is the rate the page's context plays at, which it keeps for
-	// its life: the first rate asked for is the one it takes.
-	jsRate int
-
 	// jsAhead is how many chunks are queued in the worklet or asked for,
 	// and jsOwed how many it asks for that are to go unanswered, as the
 	// output holds less than it did.
@@ -74,9 +70,9 @@ var (
 )
 
 // jsSetup creates the page's AudioContext and its worklet, once: the
-// context keeps the rate and the latency it began with, the worklet's
-// queue follows the latency set since.
-func jsSetup(ahead time.Duration, rate int) error {
+// context keeps the latency it began with, the worklet's queue follows
+// the latency set since.
+func jsSetup(ahead time.Duration) error {
 	if !jsContext.IsUndefined() || jsErr != nil {
 		return jsErr
 	}
@@ -89,7 +85,7 @@ func jsSetup(ahead time.Duration, rate int) error {
 	if ahead >= LatencyPlayback.ahead() {
 		hint = "playback"
 	}
-	ctx := class.New(map[string]any{"sampleRate": rate, "latencyHint": hint})
+	ctx := class.New(map[string]any{"sampleRate": sampleRate, "latencyHint": hint})
 	if !ctx.Get("audioWorklet").Truthy() {
 		jsErr = errors.New("audio: this browser has no AudioWorklet")
 		return jsErr
@@ -139,8 +135,6 @@ func jsSetup(ahead time.Duration, rate int) error {
 		js.Global().Call("addEventListener", ev, resume, map[string]any{"capture": true})
 	}
 	jsContext = ctx
-	// The browser may play at another rate than asked for.
-	jsRate = ctx.Get("sampleRate").Int()
 	return nil
 }
 
@@ -149,11 +143,11 @@ var jsOpen bool
 
 type jsDevice struct{}
 
-func openDevice(ahead time.Duration, rate int) (device, int, int, error) {
-	if err := jsSetup(ahead, rate); err != nil {
-		return nil, 0, 0, err
+func openDevice(ahead time.Duration) (device, int, error) {
+	if err := jsSetup(ahead); err != nil {
+		return nil, 0, err
 	}
-	want := max(jsChunks, int((int64(ahead)*int64(jsRate)/int64(time.Second)+jsFrames-1)/jsFrames))
+	want := max(jsChunks, int((int64(ahead)*sampleRate/int64(time.Second)+jsFrames-1)/jsFrames))
 	if more := want - jsAhead; more > 0 {
 		// Asks the owed ones answer first.
 		cancel := min(jsOwed, more)
@@ -167,7 +161,7 @@ func openDevice(ahead time.Duration, rate int) (device, int, int, error) {
 	jsAhead = want
 	jsOpen = true
 	jsContext.Call("resume")
-	return jsDevice{}, jsFrames, jsRate, nil
+	return jsDevice{}, jsFrames, nil
 }
 
 func (jsDevice) write(samples []float32) error {

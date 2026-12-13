@@ -3,6 +3,8 @@ package editor
 import (
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestTrailingInlayHoverHitTest(t *testing.T) {
@@ -10,7 +12,7 @@ func TestTrailingInlayHoverHitTest(t *testing.T) {
 	st.SetInlays([]Inlay{{Offset: 3, Text: "  You, 2 months ago • subject", Trailing: true}})
 	var requests []HoverRequest
 	st.OnHover = func(r HoverRequest) { requests = append(requests, r) }
-	tt := newTester(func() { View(st).Style(fillStyle) }, 900, 300)
+	tt := ui.NewTester(func(c *ui.Context) { View(c, st).Fill() }, 900, 300)
 	tt.Frame()
 	ed := &st.ed
 	caret, ok := ed.caretRect(3)

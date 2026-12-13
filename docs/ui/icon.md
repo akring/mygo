@@ -2,11 +2,10 @@
 
 <!-- preview icon 180 -->
 
-`ui.Icon` shows an `*ui.SVG` as an icon: in the color of the text, which it
-inherits from its ancestors as text does, whatever colors the SVG has, and
-as high as the surrounding font size, keeping the SVG's aspect ratio. Icon
-sets such as Lucide, Heroicons, Tabler or Material Symbols work as they
-are:
+`ui.Icon` shows an SVG as an icon: in the color of the text, which it takes
+from its ancestors as text does, whatever colors the file has, and as high
+as the font size, keeping the SVG's aspect ratio. Icon sets such as Lucide,
+Heroicons, Tabler or Material Symbols work as they are:
 
 ```go
 //go:embed icons/save.svg
@@ -14,38 +13,33 @@ var saveSVG []byte
 
 var save = ui.MustParseSVG(saveSVG)
 
-ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-	ui.Icon(save)
-	ui.Text("Save")
+ui.Row(c).Gap(6).Children(func() {
+	ui.Icon(c, save)
+	ui.Text(c, "Save")
 })
-ui.Icon(save).Style(s.Width(24), s.Height(24), s.TextColor(s.Palette.Danger))
+ui.Icon(c, save).FontSize(24).TextColor(c.Theme().Danger)
 ```
 
-Parse SVGs once, outside the view. Give it `s.Width` and `s.Height` for
-another size, and `s.TextColor` for another color. An icon centers itself
-across its parent and does not stretch.
+`FontSize` and `TextColor` size and color it, as they do text; `Size` gives
+it another size. An icon does not stretch across a column.
 
 ## In buttons
 
-Inside a [button](button.md), which lays out its children in a row and
-gives them its text color, an icon goes before the label:
+Inside a button, which lays out its children in a row and gives them its
+text color, an icon goes before the label:
 
 ```go
-ui.PrimaryButton("").Label("Save").Children(func() {
-	ui.Icon(save)
-	ui.Text("Save").Style(s.NoWrap(true))
+ui.PrimaryButton(c, "").Children(func() {
+	ui.Icon(c, save)
+	ui.Text(c, "Save").SingleLine()
 })
 ```
 
-A pose turns an icon, as a disclosure arrow that opens:
+`Rotate` turns an icon, as a spinner or an arrow that opens:
 
 ```go
-ui.Icon(chevron).Style(s.Dynamic(func() s.Attr {
-	if open.Get() {
-		return s.Rotate(90)
-	}
-	return s.Attr{}
-}))
+spin := ui.Icon(c, loader)
+spin.Rotate(spin.Loop("spin", time.Second, ui.Linear) * 360)
 ```
 
 How MyGo draws SVGs, and what of them it draws, is on the

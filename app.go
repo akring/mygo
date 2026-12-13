@@ -86,10 +86,6 @@ type Application struct {
 	onWillQuit        listeners[func(*QuitEvent)]
 	onQuitCanceled    listeners[func()]
 	onQuit            listeners[func()]
-	onMemoryWarning   listeners[func()]
-	// saveState and keepingState are guarded by mu.
-	saveState         func() []byte
-	keepingState      bool
 	onActivate        listeners[func(bool)]
 	onDidBecomeActive listeners[func()]
 	onDidResignActive listeners[func()]
@@ -98,15 +94,7 @@ type Application struct {
 	onWindowCreated   listeners[func(*Window)]
 
 	onNotificationClick listeners[func(string)]
-
-	// fileExtensions is the immutable set of runtime extensions. mu guards
-	// replacing it and taking a snapshot for command-line file delivery.
-	fileExtensions map[string]struct{}
 }
-
-// updatedStart, when set (updater_start.go), judges a start after an
-// update, before anything else of the app's.
-var updatedStart func()
 
 // App is the application singleton.
 var App = &Application{readyCh: make(chan struct{}), Dock: &Dock{}, JumpList: &JumpList{}}
@@ -126,7 +114,6 @@ func (a *Application) Run() error {
 	if out := os.Getenv("MYGO_GENERATE"); out != "" {
 		return writeClient(out)
 	}
-	takeDevMarker()
 	if !isMainThread() {
 		return errors.New("mygo: App.Run must be called from the main goroutine")
 	}
@@ -137,10 +124,6 @@ func (a *Application) Run() error {
 	}
 	a.running = true
 	a.mu.Unlock()
-	logCrashes()
-	if updatedStart != nil {
-		updatedStart()
-	}
 	go cleanUpdateLeftovers()
 
 	b := backend()
@@ -258,7 +241,6 @@ func (a *Application) Exit(code int) {
 			w.destroy()
 		}
 		saveWindowStates()
-		backendExiting()
 	})
 	os.Exit(code)
 }
@@ -333,24 +315,11 @@ func (a *Application) finish() {
 		backend().Clipboard().Close()
 		saveWindowStates()
 		fire(&a.onQuit)
-		backendExiting()
 		if a.relaunch {
-			// After OnQuit, which stops taking the command lines of later
-			// instances: the new one waits for this process to exit, which
-			// holds the single instance lock until then.
-			relaunchNow()
+			relaunchNow() // after OnQuit, which releases the single instance lock
 		}
 		loop.shutdown()
 	})
-}
-
-// backendExiting tells the backend that the process is about to exit,
-// once the app has finished (or Exit was called): see
-// platform.ExitBackend. Main thread only.
-func backendExiting() {
-	if b, ok := backend().(platform.ExitBackend); ok {
-		b.Exiting()
-	}
 }
 
 // lastWindowClosed is called on the main thread when the last window has
@@ -465,9 +434,7 @@ func (a *Application) SetMenu(m *Menu) {
 	ready := a.ready
 	a.mu.Unlock()
 	if ready {
-		// The menu set last: calls may reach the main thread in
-		// another order than they assigned.
-		onMain(func() { backend().SetApplicationMenu(a.Menu().snapshot()) })
+		onMain(func() { backend().SetApplicationMenu(m.snapshot()) })
 	}
 }
 
@@ -496,9 +463,7 @@ func (a *Application) SetActivationPolicy(p ActivationPolicy) {
 	running := a.running
 	a.mu.Unlock()
 	if running {
-		// The policy set last: calls may reach the main thread in
-		// another order than they assigned.
-		onMain(func() { backend().App().SetActivationPolicy(string(a.ActivationPolicy())) })
+		onMain(func() { backend().App().SetActivationPolicy(string(p)) })
 	}
 }
 
@@ -589,7 +554,7 @@ func (a *Application) OnWindowAllClosed(fn func()) (off func()) {
 // e.PreventDefault cancels the quit.
 //
 // When the OS ends the session (logout, restart, shutdown), on Windows
-// (WM_ENDSESSION) and macOS (the quit Apple Event's reason), OnBeforeQuit,
+// (WM_ENDSESSION) and macOS (applicationWillTerminate:), OnBeforeQuit,
 // the windows' OnClose and OnWillQuit listeners are called too, with
 // e.SessionEnding set: the quit cannot be canceled, and the process may
 // be ended as soon as the listeners and OnQuit return, so they must do
@@ -626,34 +591,6 @@ func (a *Application) OnQuitCanceled(fn func()) (off func()) {
 // last hook, and must finish its work synchronously.
 func (a *Application) OnQuit(fn func()) (off func()) { return a.onQuit.add(fn, false) }
 
-// OnSaveState has fn give what the app needs to come back as it was, called on
-// the main thread as a phone's app goes to the background, where the system may
-// end it without a word. The next launch finds it in RestoredState. Keep it
-// small: it is written before the app may do no more. Desktops never call it,
-// but under mygo dev, which restarts the app as the code changes: it is called
-// every second there, for the app to come back as it was on every platform.
-func (a *Application) OnSaveState(fn func() []byte) {
-	a.mu.Lock()
-	a.saveState = fn
-	a.mu.Unlock()
-	a.keepStateInDevelopment()
-}
-
-// RestoredState returns what OnSaveState gave as the app went to the background,
-// if the system ended it there. Android tells when the user meant to leave, which
-// gives nil. iOS doesn't say by the time the app starts: an app the user force-quit
-// from the background gets it too. An end while the app is on screen, as a crash,
-// gives nil.
-func (a *Application) RestoredState() []byte { return restoredState() }
-
-// OnMemoryWarning is called on the main thread when the system is short of
-// memory: let go of what can be made again, as caches. Phones end apps that
-// keep too much; desktops do not report it. Native UI drops its own caches
-// after these listeners ran, and the garbage collector returns what it can.
-func (a *Application) OnMemoryWarning(fn func()) (off func()) {
-	return a.onMemoryWarning.add(fn, false)
-}
-
 // OnActivate is called when the application is re-activated, for example by
 // clicking its Dock icon (macOS). Apps usually open a window when
 // hasVisibleWindows is false.
@@ -684,10 +621,9 @@ func (a *Application) OnOpenURL(fn func(url string)) (off func()) {
 // OnOpenFile is called when a file is opened with the application: one of
 // the types of fileAssociations in mygo.config.ts opened from the file manager,
 // a file dropped on the Dock icon (macOS), or one passed on the command
-// line with an extension from fileAssociations or SetOpenFileExtensions.
-// Register it before Run to receive the files the app was launched with.
-// On Windows and Linux, RequestSingleInstanceLock makes the first instance
-// get those of later ones.
+// line. Register it before Run to receive the files the app was launched
+// with; on Windows and Linux, RequestSingleInstanceLock makes the first
+// instance get those of later ones.
 func (a *Application) OnOpenFile(fn func(path string)) (off func()) {
 	return a.onOpenFile.add(fn, false)
 }
@@ -714,13 +650,15 @@ func (a *Application) OnWindowCreated(fn func(w *Window)) (off func()) {
 // other sessions, or some kinds of data.
 func (a *Application) ClearBrowsingData() error {
 	needsApp("App.ClearBrowsingData")
-	return nativeCall(func(done func(nativeResult)) {
-		backend().App().ClearBrowsingData(nil, platform.SiteDataAll, func(err error) { done(nativeResult{err: err}) })
-	}).err
+	ch := make(chan error, 1)
+	onMain(func() {
+		backend().App().ClearBrowsingData(nil, platform.SiteDataAll, func(err error) { deliver(ch, err) })
+	})
+	return await(ch)
 }
 
 // Dock controls the application's Dock icon (macOS). Its methods do
-// nothing on other platforms, but SetBadge.
+// nothing on other platforms.
 type Dock struct {
 	mu   sync.Mutex
 	menu *Menu
@@ -748,14 +686,9 @@ func (d *Dock) Menu() *Menu {
 	return d.menu
 }
 
-// SetBadge shows text on the Dock icon; "" clears it. Windows shows it on
-// the taskbar buttons of the app's windows, a number past 99 as 99+, and
-// Linux on the launcher entry where the dock supports it.
+// SetBadge shows text on the Dock icon; "" clears it.
 func (d *Dock) SetBadge(text string) {
 	needsApp("App.Dock.SetBadge")
-	if text != "" {
-		linkBadges()
-	}
 	onMain(func() { backend().App().SetBadge(text) })
 }
 
@@ -778,8 +711,7 @@ func (d *Dock) CancelBounce(id int) {
 	onMain(func() { backend().App().CancelBounce(id) })
 }
 
-// SetIcon replaces the Dock icon with a PNG image, which it keeps while
-// the activation policy changes; nil restores the app's own icon.
+// SetIcon replaces the Dock icon with a PNG image.
 func (d *Dock) SetIcon(png []byte) error {
 	needsApp("App.Dock.SetIcon")
 	return onMainValue(func() error { return backend().App().SetDockIcon(png) })
@@ -839,18 +771,9 @@ func (appHandler) ThemeChanged() {
 	// media queries do not tell them.
 	sendPreferences()
 }
-func (appHandler) MemoryWarning()   { fire(&App.onMemoryWarning) }
-func (appHandler) DisplaysChanged() { Screen.changed() }
-func (appHandler) LocaleChanged()   { App.localeChangedFromSystem() }
-func (appHandler) PowerEvent(event string) {
-	switch event {
-	case "suspend":
-		App.writeState()
-	case "resume":
-		forgetKeptState()
-	}
-	Power.event(event)
-}
+func (appHandler) DisplaysChanged()              { Screen.changed() }
+func (appHandler) LocaleChanged()                { App.localeChangedFromSystem() }
+func (appHandler) PowerEvent(event string)       { Power.event(event) }
 func (appHandler) HotkeyPressed(id int)          { GlobalShortcut.pressed(id) }
 func (appHandler) NotificationClicked(id string) { notificationClicked(id) }
 

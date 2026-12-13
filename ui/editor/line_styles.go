@@ -3,6 +3,8 @@ package editor
 import (
 	"slices"
 	"sort"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // LineStyle draws a line's text in another font, as a heading's in a
@@ -12,7 +14,7 @@ type LineStyle struct {
 	// Line is the line it styles, from 0.
 	Line int
 	// Font is the line's font. Its zero fields take the editor's.
-	Font Font
+	Font ui.Font
 	// LineHeight is the height of the line's rows as a multiple of its
 	// font's size, as State.LineHeight; 0 takes the editor's.
 	LineHeight float32
@@ -28,7 +30,7 @@ type appLineStyle struct {
 // lineStyleKey tells apart the views that lay out styled lines: one for
 // each font and line height.
 type lineStyleKey struct {
-	font   Font
+	font   ui.Font
 	height float32
 }
 
@@ -107,6 +109,12 @@ func (v *view) styledView(s LineStyle) *view {
 	}
 	if f.Features == "" {
 		f.Features = v.font.Features
+	}
+	if f.Lang == "" {
+		f.Lang = v.font.Lang
+	}
+	if !f.Thicken {
+		f.Thicken = v.font.Thicken
 	}
 	height := s.LineHeight
 	if height <= 0 {

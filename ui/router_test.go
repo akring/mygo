@@ -2,17 +2,23 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 	"runtime"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/internal/platform"
-	"github.com/egoist/mygo/style"
 )
 
 func TestRouteMatch(t *testing.T) {
-	route := func(p string) *Route { return &Route{segments: pathParts(p)} }
+	route := func(p string) *Route {
+		r := &Route{}
+		for _, s := range pathParts(p) {
+			r.segments = append(r.segments, s)
+		}
+		return r
+	}
 	for _, c := range []struct {
 		path, pattern string
 		match         bool
@@ -99,31 +105,8 @@ func TestRouterHistory(t *testing.T) {
 	if r.Path() != "/a b" {
 		t.Errorf("an escaped path: %q", r.Path())
 	}
-	// An escaped slash stays inside its part, going on from it too, and the
-	// path is not the one of two parts.
-	r.Push("/notes/a%2Fb")
-	if r.Location() != "/notes/a%2Fb" || r.Path() != "/notes/a/b" {
-		t.Errorf("an escaped slash: at %q, path %q", r.Location(), r.Path())
-	}
-	if got := segmentsOf(r.Location()); !slices.Equal(got, []string{"notes", "a/b"}) {
-		t.Errorf("an escaped slash: parts %q", got)
-	}
-	r.pageAt(r.current(), 0)
-	r.Push("/notes/a/b")
-	if len(r.current().pages) != 0 {
-		t.Error("/notes/a/b has the page of /notes/a%2Fb")
-	}
-	r.Back()
-	r.Push("?x=1")
-	if r.Location() != "/notes/a%2Fb?x=1" || len(r.current().pages) != 1 {
-		t.Errorf("a query after an escaped slash: at %q, %d pages", r.Location(), len(r.current().pages))
-	}
-	r.Push("%2E%2E/%63%2fd")
-	if r.Location() != "/c%2Fd" {
-		t.Errorf("a relative path with an escaped slash: at %q", r.Location())
-	}
-	// Pages of the same path are one; replacing with another path is a
-	// new page.
+	// Pages of the same path are one, with their state; replacing with
+	// another path is a new page.
 	page := r.pageAt(r.current(), 0)
 	r.Push("?x=1")
 	r.Replace("?x=2")
@@ -159,64 +142,35 @@ func forwardKey() (Modifiers, Key) {
 	return Alt, KeyRight
 }
 
-// focused reports whether the element labeled or showing s, or the
-// nearest around it that takes the focus, has the keyboard focus.
-func focused(tt *Tester, s string) bool {
-	id := tt.find(s)
-	for id != 0 && id != tt.e.focused {
-		id = tt.e.n(id).parent
-	}
-	return id != 0
-}
-
-func atoi(s string) int {
-	n := 0
-	for _, r := range s {
-		n = n*10 + int(r-'0')
-	}
-	return n
-}
-
 func TestRouterView(t *testing.T) {
 	r := NewRouter("/")
-	r.Transition = PageNone
+	r.Transition = TransitionNone
 	var note string
-	made := 0
-	tt := NewTester(func() {
-		Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-			Row().Children(func() {
-				BackButton(r)
-				ForwardButton(r)
-				Text(r.Title).Label("title")
+	tt := coreNewTester(func(c *context) {
+		coreColumn(c).Fill().Children(func() {
+			coreRow(c).Children(func() {
+				coreBackButton(c, r)
+				coreForwardButton(c, r)
 			})
-			r.View(func(rt *Route) {
-				made++
+			r.coreView(c, func(rt *Route) {
 				switch {
 				case rt.Match("/"):
 					rt.Title("Home")
-					Text("Welcome")
-					Link("First note", "/notes/1")
-					Link("Site", "https://example.com")
+					coreText(c, "Welcome")
+					coreLink(c, "First note", "/notes/1")
+					coreLink(c, "Site", "https://example.com")
 				case rt.Match("/notes/{id}"):
-					n := rt.Param("id")
-					note = n
-					rt.Title("Note " + n)
-					Text("Note " + n)
-					Link("Next "+n, fmt.Sprint(atoi(n)+1))
-					// Shown again, the page is the one made for it: its
-					// path is its own, which the app follows on showing.
-					Effect(func() {
-						if r.Path() == "/notes/"+n {
-							note = n
-						}
-					})
+					note = rt.Param("id")
+					rt.Title("Note " + note)
+					coreText(c, "Note "+note)
+					coreLink(c, "Next", fmt.Sprint(atoi(note)+1))
 				default:
-					Text("Not found")
+					coreText(c, "Not found")
 				}
 			})
 		})
 	}, 400, 300)
-	if !tt.HasText("Welcome") || r.Title() != "Home" || !tt.HasText("Home") {
+	if !tt.HasText("Welcome") || r.Title() != "Home" {
 		t.Fatalf("shows %q, titled %q", tt.Texts(), r.Title())
 	}
 	// Links go to paths in the router, and open URLs.
@@ -228,19 +182,15 @@ func TestRouterView(t *testing.T) {
 	if got := tt.OpenedURLs(); !slices.Equal(got, []string{"https://example.com"}) {
 		t.Errorf("opened %q", got)
 	}
-	if !tt.HasText("Note 1") || !slices.Contains(tt.Texts(), "Note 1") || r.Title() != "Note 1" {
-		t.Errorf("the title follows the page: %q", r.Title())
-	}
-	tt.Click("Next 1")
-	tt.Click("Next 2")
+	tt.Click("Next")
+	tt.Click("Next")
 	if note != "3" {
 		t.Fatalf("two relative links: note %q", note)
 	}
-	// The keys and the buttons go back and forward, to the pages kept.
-	before := made
+	// The keys and the buttons go back and forward.
 	tt.Key(backKey())
-	if note != "2" || !tt.HasText("Note 2") || tt.HasText("Note 3") {
-		t.Fatalf("back: note %q, shows %q", note, tt.Texts())
+	if note != "2" {
+		t.Fatalf("back: note %q", note)
 	}
 	tt.Key(0, KeyBack)
 	if note != "1" {
@@ -259,10 +209,7 @@ func TestRouterView(t *testing.T) {
 	if note != "3" {
 		t.Fatalf("the Forward button: note %q", note)
 	}
-	if made != before {
-		t.Errorf("going through the history made %d pages, want those kept", made-before)
-	}
-	// A right click lists the pages before, the nearest first.
+	// A right click lists the pages before.
 	tt.RightClick("Back")
 	if got := tt.Menu(); !slices.Equal(got, []string{"Note 2", "Note 1", "Home"}) {
 		t.Fatalf("the Back button's menu: %q", got)
@@ -271,81 +218,74 @@ func TestRouterView(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !tt.HasText("Welcome") || r.CanGoBack() {
-		t.Fatalf("back home: %q", tt.Texts())
+		t.Fatalf("after choosing Home: %q", tt.Texts())
 	}
-	tt.RightClick("Forward")
-	if got := tt.Menu(); !slices.Equal(got, []string{"Note 1", "Note 2", "Note 3"}) {
-		t.Fatalf("the Forward button's menu: %q", got)
-	}
-	tt.Key(0, KeyEscape)
-	acc := tt.Access()
-	if n := accessNode(t, acc, platform.RoleButton, "Back"); n.States&platform.AccessDisabled == 0 {
+	tt.send(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
+	if n := accessNode(t, tt.h.access, platform.RoleButton, "Back"); n.States&platform.AccessDisabled == 0 {
 		t.Error("Back is not disabled at the start of the history")
 	}
-	if n := accessNode(t, acc, platform.RoleButton, "Forward"); n.States&platform.AccessDisabled != 0 {
-		t.Error("Forward is disabled with pages after")
-	}
-	accessNode(t, acc, platform.RoleGroup, "Home")
-	// Pages change from outside a handler, as after a menu item.
+	accessNode(t, tt.h.access, platform.RoleGroup, "Home")
+	// Pages change from outside the frame, as after a menu item.
 	r.Push("/nowhere")
 	tt.Frame()
-	if !tt.HasText("Not found") || tt.HasText("Welcome") {
-		t.Errorf("a push outside a handler shows %q", tt.Texts())
+	if !tt.HasText("Not found") {
+		t.Errorf("a push outside the frame shows %q", tt.Texts())
 	}
-	if got := tt.Untracked(); len(got) != 0 {
-		t.Errorf("untracked reads: %q", got)
+}
+
+func atoi(s string) int {
+	n := 0
+	for _, r := range s {
+		n = n*10 + int(r-'0')
 	}
+	return n
 }
 
 func TestRouterKeepsPages(t *testing.T) {
 	r := NewRouter("/list")
-	var scroll Element
-	tt := NewTester(func() {
-		r.View(func(rt *Route) {
+	r.Transition = TransitionNone
+	var scroll *node
+	tt := coreNewTester(func(c *context) {
+		r.coreView(c, func(rt *Route) {
 			switch {
 			case rt.Match("/list"):
-				count := NewSignal(0)
-				scroll = ScrollView().Label("list").Children(func() {
+				scroll = coreScroll(c).Grow(1)
+				scroll.Children(func() {
 					for i := range 50 {
-						Textf("Row %d", i)
+						coreTextf(c, "Row %d", i)
 					}
 				})
-				Button(func() string { return fmt.Sprintf("Clicked %d", count.Get()) }).
-					OnClick(func() { count.Update(func(n int) int { return n + 1 }) })
+				count := coreLocal(scroll, "count", func() int { return 0 })
+				if coreButton(c, fmt.Sprintf("Clicked %d", *count)).Clicked() {
+					*count++
+				}
 			default:
-				Text("Page " + rt.Path())
+				coreText(c, "Page "+rt.Path())
 			}
 		})
 	}, 400, 300)
-	scrollY := func() float32 { return tt.e.x(scroll.id).scrollY }
-	tt.Scroll(Point{100, 100}, 0, 300)
+	tt.Scroll(100, 100, 0, 300)
 	tt.Click("Clicked 0")
-	if scrollY() != 300 || !tt.HasText("Clicked 1") {
-		t.Fatalf("scrolled to %v, %q", scrollY(), tt.Texts())
+	if scroll.st.scrollY != 300 || !tt.HasText("Clicked 1") {
+		t.Fatalf("scrolled to %v, %q", scroll.st.scrollY, tt.Texts())
 	}
 	// Away and back: the page is as it was.
 	r.Push("/other")
 	tt.Frame()
-	if tt.HasText("Clicked 1") || !tt.HasText("Page /other") {
-		t.Fatalf("away: %q", tt.Texts())
-	}
 	r.Back()
 	tt.Frame()
-	if scrollY() != 300 || !tt.HasText("Clicked 1") || tt.HasText("Page /other") {
-		t.Fatalf("back, scrolled to %v, %q", scrollY(), tt.Texts())
+	if scroll.st.scrollY != 300 || !tt.HasText("Clicked 1") {
+		t.Fatalf("back, scrolled to %v, %q", scroll.st.scrollY, tt.Texts())
 	}
-	// More than ten pages away, it is too far to keep.
+	// Ten pages away, it is too far to keep.
 	for i := range keptPages + 1 {
 		r.Push(fmt.Sprintf("/p/%d", i))
 		tt.Frame()
 	}
-	if scroll.Valid() || len(r.live) != keptPages+1 {
-		t.Errorf("a page far away is kept: %d pages", len(r.live))
-	}
 	r.Go(-(keptPages + 1))
 	tt.Frame()
-	if scrollY() != 0 || !tt.HasText("Clicked 0") {
-		t.Fatalf("far back, scrolled to %v, %q", scrollY(), tt.Texts())
+	if scroll.st.scrollY != 0 || !tt.HasText("Clicked 0") {
+		t.Fatalf("far back, scrolled to %v, %q", scroll.st.scrollY, tt.Texts())
 	}
 	// A page replaced is gone.
 	tt.Click("Clicked 0")
@@ -360,29 +300,31 @@ func TestRouterKeepsPages(t *testing.T) {
 
 func TestRouterFocus(t *testing.T) {
 	r := NewRouter("/")
-	r.Transition = PageNone // pages show at once, to click at once
-	name := NewSignal("")
-	tt := NewTester(func() {
-		Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
-			Column().Children(func() {
-				Button("Open settings").OnClick(func() { r.Push("/settings") })
+	r.Transition = TransitionNone
+	var name string
+	tt := coreNewTester(func(c *context) {
+		coreRow(c).Fill().Children(func() {
+			coreColumn(c).Children(func() {
+				if coreButton(c, "Open settings").Clicked() {
+					r.Push("/settings")
+				}
 			})
-			r.View(func(rt *Route) {
+			r.coreView(c, func(rt *Route) {
 				switch {
 				case rt.Match("/"):
 					rt.Title("Home")
-					Button("First")
-					Link("Profile", "/profile")
+					coreButton(c, "First")
+					coreLink(c, "Profile", "/profile")
 				case rt.Match("/profile"):
 					rt.Title("Your profile")
-					TextInput(name).Label("Name").Focus()
+					coreTextInput(c, &name).AutoFocus()
 				case rt.Match("/settings"):
 					rt.Title("Settings")
-					Button("Reset")
-					Link("Fonts", "fonts")
+					coreButton(c, "Reset")
+					coreLink(c, "Fonts", "fonts")
 				case rt.Match("/fonts"):
 					rt.Title("Font settings")
-					Button("Bigger")
+					coreButton(c, "Bigger")
 				}
 			})
 		})
@@ -391,196 +333,465 @@ func TestRouterFocus(t *testing.T) {
 	// that takes it there.
 	tt.Click("First")
 	tt.Key(0, KeyTab)
-	if !focused(tt, "Profile") {
+	if !tt.Focused("Profile") {
 		t.Fatal("Tab did not reach the link")
 	}
 	tt.Key(0, KeyEnter)
 	tt.Type("Ada")
-	if name.Peek() != "Ada" {
-		t.Fatalf("the new page's field did not take the focus: %q", name.Peek())
+	if name != "Ada" {
+		t.Fatalf("the new page's field did not take the focus: %q", name)
 	}
 	// Back, the focus is where it was; forward, where it was there.
 	tt.Key(0, KeyBack)
-	if !focused(tt, "Profile") {
+	if !tt.Focused("Profile") {
 		t.Fatal("back, the focus is not on the link")
 	}
 	tt.Key(0, KeyForward)
 	tt.Type("!")
-	if name.Peek() != "Ada!" {
-		t.Fatalf("forward, the field does not have the focus: %q", name.Peek())
+	if name != "Ada!" {
+		t.Fatalf("forward, the field does not have the focus: %q", name)
 	}
 	tt.Key(backKey())
-	// A button outside: the focus stays on it.
+	// A button outside: the focus stays on it, and screen readers hear the
+	// page's title.
+	tt.Announcements()
 	tt.Click("Open settings")
-	if !focused(tt, "Open settings") || !tt.HasText("Reset") {
+	if !tt.Focused("Open settings") || !tt.HasText("Reset") {
 		t.Fatal("the button outside lost the focus")
+	}
+	if got := tt.Announcements(); !slices.Equal(got, []string{"Settings"}) {
+		t.Errorf("announced %q", got)
 	}
 	tt.Click("Reset")
 	tt.Key(backKey())
-	if !focused(tt, "Profile") {
+	if !tt.Focused("Profile") {
 		t.Fatal("back to Home, the focus is not on the link it left from")
 	}
 	tt.Key(forwardKey())
-	if !focused(tt, "Reset") {
+	if !tt.Focused("Reset") {
 		t.Fatal("forward, the focus is not on Reset")
 	}
 	// To a page whose elements do not take the focus, it goes to the page,
 	// which Tab goes into, and Shift+Tab past.
 	tt.Key(0, KeyTab)
 	tt.Key(0, KeyEnter)
-	if f := tt.e.focused; f == 0 || tt.e.ext[f] == nil || tt.e.ext[f].label != "Font settings" {
+	if s := tt.rt.states[tt.rt.focused]; !tt.Focused("Font settings") || s == nil || s.flags&flagPage == 0 {
 		t.Fatal("the focus is not on the new page")
 	}
+	if got := tt.Announcements(); len(got) != 0 {
+		t.Errorf("with the focus moving, announced %q", got)
+	}
 	tt.Key(0, KeyTab)
-	if !focused(tt, "Bigger") {
+	if !tt.Focused("Bigger") {
 		t.Fatal("Tab from the page did not go into it")
 	}
 	tt.Key(Shift, KeyTab)
-	if !focused(tt, "Open settings") {
+	if !tt.Focused("Open settings") {
 		t.Fatal("Shift+Tab did not go past the page")
 	}
-	accessNode(t, tt.Access(), platform.RoleGroup, "Font settings")
+	// Screen readers see the page, named by its title.
+	tt.send(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
+	accessNode(t, tt.h.access, platform.RoleGroup, "Font settings")
+}
+
+func TestRouterTransition(t *testing.T) {
+	r := NewRouter("/notes")
+	var shortcuts int
+	tt, now := clockTester(func(c *context) {
+		r.coreView(c, func(rt *Route) {
+			coreText(c, "Page "+rt.Path())
+			if c.Shortcut(Cmd, KeyS) {
+				shortcuts++
+			}
+		})
+	}, 400, 300)
+	partway := func() {
+		*now = now.Add(60 * time.Millisecond)
+		tt.Frame()
+	}
+	settle := func() {
+		*now = now.Add(300 * time.Millisecond)
+		tt.Frame()
+	}
+	// at returns where the text s is, unclipped.
+	at := func(s string) float32 {
+		for _, n := range tt.rt.labels {
+			if n.text == s {
+				return tt.rt.states[n.id].x
+			}
+		}
+		t.Fatalf("no %q among %q", s, tt.Texts())
+		return 0
+	}
+	// Deeper, the page slides in from the right, over the page going away,
+	// which takes neither the pointer nor shortcuts.
+	r.Push("/notes/1")
+	tt.Frame()
+	partway()
+	if x := at("Page /notes/1"); x <= 0 || x >= 400 {
+		t.Fatalf("sliding in, at %v", x)
+	}
+	if got := tt.Texts(); !slices.Equal(got, []string{"Page /notes/1"}) {
+		t.Errorf("the page going away has text to find: %q", got)
+	}
+	if n := len(tt.rt.c.root.first.children()); n != 2 {
+		t.Errorf("%d pages built", n)
+	}
+	tt.Key(Cmd, KeyS)
+	if shortcuts != 1 {
+		t.Errorf("Cmd+S ran %d shortcuts", shortcuts)
+	}
+	settle()
+	if x := at("Page /notes/1"); x != 0 {
+		t.Fatalf("in, at %v", x)
+	}
+	// Back up, it comes from the left.
+	r.Back()
+	tt.Frame()
+	partway()
+	if x := at("Page /notes"); x >= 0 {
+		t.Fatalf("coming back, at %v", x)
+	}
+	settle()
+	// Across, it fades in where it is, in place of the other.
+	r.Push("/settings")
+	tt.Frame()
+	partway()
+	pages := tt.rt.c.root.first.children()
+	if x := at("Page /settings"); x != 0 || len(pages) != 1 || pages[0].opacity <= 0 || pages[0].opacity >= 1 {
+		t.Fatalf("fading in, at %v, %d pages", x, len(pages))
+	}
+	settle()
+	if pages := tt.rt.c.root.first.children(); len(pages) != 1 || pages[0].opacitySet && pages[0].opacity != 1 {
+		t.Fatal("the page did not end opaque")
+	}
+	// With less motion, deeper pages fade in too.
+	tt.SetPreferences(Preferences{ReduceMotion: true, TextScale: 1})
+	r.Push("/settings/fonts")
+	tt.Frame()
+	partway()
+	if x := at("Page /settings/fonts"); x != 0 {
+		t.Fatalf("with less motion, at %v", x)
+	}
+	settle()
+	// None: at once.
+	r.Transition = TransitionNone
+	r.Back()
+	tt.Frame()
+	if len(tt.rt.c.root.first.children()) != 1 {
+		t.Fatal("without a transition, two pages")
+	}
+}
+
+// TestRouterRebuiltElementShowsOwnColors checks issue #206: an element that
+// comes back after a route change, in a place another element took (and so
+// with an element ID the other one showed), shows its own colors at once,
+// not the colors that element left there.
+func TestRouterRebuiltElementShowsOwnColors(t *testing.T) {
+	gray, accent := RGBA(127, 127, 127, 0.13), RGB(37, 99, 235)
+	r := NewRouter("/a")
+	r.Transition = TransitionNone
+	var id uint64
+	view := func(c *context) {
+		coreColumn(c).Children(func() {
+			// The row is outside the pages, as an app's toolbar is: the
+			// element in it is not one the pages keep apart.
+			coreRow(c).Height(40).Children(func() {
+				b := coreBox(c).Size(28, 28).Radius(7).Role(RoleButton)
+				if r.Path() == "/a" {
+					b.Label("flat").Background(gray)
+				} else {
+					b.Label("primary").Background(accent)
+				}
+				b.Transition(ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
+				id = b.id
+			})
+			r.coreView(c, func(route *Route) {
+				coreText(c, "Page "+route.Path())
+			})
+		})
+	}
+	now := time.Unix(1_000_000, 0)
+	tt := coreNewTester(view, 300, 200)
+	tt.rt.clock = func() time.Time { return now }
+	// The clock is stepped by hand, and frames run directly: Frame() settles
+	// the transition, and shows the color it ends on.
+	frame := func(ms int) {
+		now = now.Add(time.Duration(ms) * time.Millisecond)
+		tt.rt.runFrame()
+	}
+	pixel := func() color.RGBA {
+		s := tt.rt.states[id]
+		if s == nil {
+			t.Fatal("the button has no state")
+		}
+		return tt.Image().RGBAAt(int(s.x)+14, int(s.y)+14)
+	}
+	frame(0)
+	want := pixel()
+	// Another element takes the place, and its colour: a primary button.
+	r.Push("/b")
+	frame(0)
+	frame(200)
+	if got := pixel(); got == want {
+		t.Fatalf("the element in the place did not change colour: %v", got)
+	}
+	// The flat one comes back. It must not be painted the accent of the
+	// element that took its place while it was away.
+	r.Back()
+	frame(0)
+	if got := pixel(); got != want {
+		t.Fatalf("a rebuilt element is painted %v, want its own %v", got, want)
+	}
+}
+
+// children returns the children of an element.
+func (e *node) children() []*node {
+	var out []*node
+	for ch := e.first; ch != nil; ch = ch.next {
+		out = append(out, ch)
+	}
+	return out
+}
+
+func TestRouterNested(t *testing.T) {
+	outer, inner := NewRouter("/settings"), NewRouter("/general")
+	outer.Transition, inner.Transition = TransitionNone, TransitionNone
+	tt := coreNewTester(func(c *context) {
+		outer.coreView(c, func(r *Route) {
+			switch {
+			case r.Match("/settings"):
+				coreText(c, "Settings")
+				inner.coreView(c, func(r *Route) {
+					coreText(c, "Section "+r.Path())
+					coreButton(c, "Inside "+r.Path())
+				})
+			default:
+				coreText(c, "Elsewhere")
+			}
+		})
+	}, 400, 300)
+	inner.Push("/fonts")
+	tt.Frame()
+	// The focus in the inner router: its keys go back in it.
+	tt.Click("Inside /fonts")
+	tt.Key(backKey())
+	if inner.Path() != "/general" || outer.Path() != "/settings" {
+		t.Fatalf("back in the inner router: %q, %q", outer.Path(), inner.Path())
+	}
+	inner.Forward()
+	tt.Frame()
+	// Away from the outer page and back: the inner one is as it was.
+	tt.Click("Inside /fonts")
+	focused := tt.rt.focused
+	outer.Push("/away")
+	tt.Frame()
+	tt.Key(backKey())
+	if !tt.HasText("Section /fonts") || tt.rt.focused != focused {
+		t.Fatalf("back in the outer router: %q", tt.Texts())
+	}
+}
+
+func TestAnnounce(t *testing.T) {
+	tt := coreNewTester(func(c *context) {
+		if coreButton(c, "Save").Clicked() {
+			c.Toast("Saved")
+			c.Announce("3 files saved")
+		}
+	}, 300, 200)
+	// Assistive technology gets them with the tree, once.
+	tt.send(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
+	tt.Click("Save")
+	tt.Frame()
+	if got := tt.h.told; !slices.Equal(got, []string{"Saved", "3 files saved"}) {
+		t.Errorf("the trees announce %q", got)
+	}
+	if got := tt.Announcements(); !slices.Equal(got, []string{"Saved", "3 files saved"}) {
+		t.Errorf("announced %q", got)
+	}
+	tt.Frame()
+	if len(tt.Announcements()) != 0 {
+		t.Error("announced again")
+	}
+}
+
+func TestEditorLeavesHistoryKeys(t *testing.T) {
+	r := NewRouter("/a")
+	r.Transition = TransitionNone
+	text := ""
+	tt := coreNewTester(func(c *context) {
+		r.coreView(c, func(rt *Route) {
+			coreTextInput(c, &text)
+		})
+	}, 300, 200)
+	r.Push("/b")
+	tt.Frame()
+	tt.Key(0, KeyTab)
+	tt.Type("hi")
+	tt.Key(backKey())
+	if r.Path() != "/a" {
+		t.Errorf("from a text input, the back keys left %q", r.Path())
+	}
+	tt.Key(0, KeyForward)
+	if r.Path() != "/b" {
+		t.Errorf("from a text input, the forward key left %q", r.Path())
+	}
 }
 
 func TestRouterLayouts(t *testing.T) {
 	r := NewRouter("/settings/general")
-	layouts, general, fonts := 0, 0, 0
-	tt := NewTester(func() {
-		r.View(func(rt *Route) {
+	var outer, inner *node
+	var section, what string
+	tt := coreNewTester(func(c *context) {
+		outer = r.coreView(c, func(rt *Route) {
 			switch {
 			case rt.Match("/settings/{section...}"):
-				layouts++
 				rt.Title("Settings")
-				count := NewSignal(0)
-				Button(func() string { return fmt.Sprintf("Layout %d", count.Get()) }).
-					OnClick(func() { count.Update(func(n int) int { return n + 1 }) })
-				Link("To fonts", "/settings/fonts")
-				rt.View(func(in *Route) {
-					switch {
-					case in.Match("/general"):
-						general++
-						in.Title("General")
-						Text("General page")
-					case in.Match("/{name}"):
-						fonts++
-						in.Title("Section " + in.Param("name"))
-						Text("Section " + in.Param("name") + " of " + in.Path())
-					}
+				coreRow(c).Grow(1).AlignItems(Stretch).Children(func() {
+					side := coreColumn(c).Width(140)
+					side.Children(func() {
+						clicks := coreLocal(side, "clicks", func() int { return 0 })
+						if coreButton(c, fmt.Sprintf("Layout %d", *clicks)).Clicked() {
+							*clicks++
+						}
+						for _, s := range []string{"general", "fonts", "fonts/size"} {
+							if coreButton(c, "Go "+s).Clicked() {
+								r.Push("/settings/" + s)
+							}
+						}
+					})
+					inner = rt.coreView(c, func(rt *Route) {
+						section = rt.Param("section")
+						switch {
+						case rt.Match("/general"):
+							rt.Title("General")
+							coreText(c, "General page")
+						case rt.Match("/fonts"):
+							rt.Title("Fonts")
+							pg := rt.corePage()
+							n := coreLocal(pg, "n", func() int { return 0 })
+							if coreButton(c, fmt.Sprintf("Fonts %d", *n)).Clicked() {
+								*n++
+							}
+						case rt.Match("/fonts/{what}"):
+							what = rt.Param("what")
+							rt.Title("Size")
+							coreText(c, "Size page")
+						}
+					})
 				})
 			default:
-				Text("Elsewhere")
+				rt.Title("Notes")
+				coreText(c, "Notes page")
 			}
 		})
-	}, 400, 300)
+	}, 500, 300)
+	pages := func(e *node) int { return len(e.children()) }
+	settle := func() {
+		tt.Advance(300 * time.Millisecond)
+	}
 	tt.Click("Layout 0")
-	tt.Click("To fonts")
-	if !tt.HasText("Section fonts of /fonts") || tt.HasText("General page") || !tt.HasText("Layout 1") {
-		t.Fatalf("inside the layout: %q", tt.Texts())
+	if !tt.HasText("General page") || !tt.HasText("Layout 1") || section != "general" {
+		t.Fatalf("shows %q, section %q", tt.Texts(), section)
 	}
-	if layouts != 1 || r.Title() != "Section fonts" {
-		t.Errorf("made the layout %d times, titled %q", layouts, r.Title())
+	// A page inside the layout: the layout stays, with its state, and the
+	// focus on its button, the title of the page announced; only the page
+	// inside fades in.
+	tt.Announcements()
+	tt.Click("Go fonts")
+	if !tt.HasText("Fonts 0") || !tt.HasText("Layout 1") || !tt.Focused("Go fonts") {
+		t.Fatalf("inside: %q", tt.Texts())
 	}
-	r.Back()
+	if got := tt.Announcements(); !slices.Equal(got, []string{"Fonts"}) {
+		t.Errorf("announced %q", got)
+	}
+	if pages(outer) != 1 || pages(inner) != 1 || inner.first.opacity >= 1 {
+		t.Errorf("fading in: %d pages, %d inside, opacity %v", pages(outer), pages(inner), inner.first.opacity)
+	}
+	settle()
+	tt.Click("Fonts 0")
+	// Deeper inside: the page inside slides in, the layout stays.
+	tt.Click("Go fonts/size")
+	if pages(outer) != 1 || pages(inner) != 2 {
+		t.Errorf("sliding in: %d pages, %d inside", pages(outer), pages(inner))
+	}
+	settle()
+	if what != "size" || section != "fonts/size" {
+		t.Errorf("the size page's parameters: %q, %q", what, section)
+	}
+	// Away from the layout and back: it is as it was, and so are the pages
+	// inside.
+	r.Push("/notes")
 	tt.Frame()
-	if !tt.HasText("General page") || general != 1 || fonts != 1 {
-		t.Errorf("back: %q, general made %d times, fonts %d", tt.Texts(), general, fonts)
+	if pages(outer) != 1 || !tt.HasText("Notes page") {
+		t.Fatalf("away: %q", tt.Texts())
 	}
-	r.Push("/about")
-	tt.Frame()
-	r.Back()
-	tt.Frame()
-	if !tt.HasText("General page") || !tt.HasText("Layout 1") || layouts != 1 {
-		t.Errorf("back into the layout: %q, made %d times", tt.Texts(), layouts)
+	settle()
+	tt.Key(backKey())
+	settle()
+	if !tt.HasText("Size page") || !tt.HasText("Layout 1") {
+		t.Fatalf("back: %q", tt.Texts())
 	}
-	// A query is the same page, which follows it.
-	q := ""
-	r2 := NewRouter("/search?q=a")
-	made := 0
-	tt = NewTester(func() {
-		r2.View(func(rt *Route) {
-			made++
-			Text(func() string { q = rt.Query("q"); return "Searching " + q })
-		})
-	}, 300, 200)
-	r2.Replace("?q=b")
-	tt.Frame()
-	if !tt.HasText("Searching b") || made != 1 {
-		t.Errorf("another query: %q, made %d pages", tt.Texts(), made)
+	tt.Key(backKey())
+	settle()
+	if !tt.HasText("Fonts 1") || !tt.HasText("Layout 1") {
+		t.Fatalf("back again: %q", tt.Texts())
 	}
+	// Another query of a page inside is the same page.
+	r.Push("?size=12")
+	tt.Frame()
+	if pages(inner) != 1 || inner.first.opacitySet || !tt.HasText("Fonts 1") {
+		t.Errorf("another query: %d pages inside, %q", pages(inner), tt.Texts())
+	}
+	// A layout's pattern needs a rest.
+	defer func() {
+		if recover() == nil {
+			t.Error("View after a pattern without {name...} did not panic")
+		}
+	}()
+	rt := &Route{router: r, entry: r.current(), rest: -1}
+	rt.coreView(&tt.rt.c, func(*Route) {})
 }
 
-// Showing a page lays out and paints what the router shows, not what is
-// beside it.
-func TestRouterSwitchBudget(t *testing.T) {
-	r := NewRouter("/a")
-	tt := NewTester(func() {
-		Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
-			Column().Style(style.Width(150)).Children(func() {
-				for i := range 200 {
-					Textf("Item %d", i)
-				}
-			})
-			r.View(func(rt *Route) {
-				for i := range 5 {
-					Textf("%s %d", rt.Path(), i)
-				}
-			})
-		})
-	}, 600, 400)
-	r.Push("/b")
-	tt.Frame()
-	before := tt.Stats()
-	r.Back()
-	tt.Frame()
-	d := diff(tt.Stats(), before)
-	// The page's texts break their lines again, twice: a row measures a
-	// child that grows at its own width, then at the width it gives it.
-	// The page, fading in, paints into its layer, and again flat where
-	// nothing in it overlaps, as one system's fonts have it (group.go).
-	// The 200 items beside it are not measured, nor painted.
-	if d.Made != 0 || d.Shaped > 10 || d.Measured > 20 || d.Arranged > 10 || d.Painted > 21 {
-		t.Errorf("back to a page kept: %+v, want only the router's box and its ancestors", d)
-	}
-	before = tt.Stats()
-	r.Push("/c")
-	tt.Frame()
-	d = diff(tt.Stats(), before)
-	if d.Made > 8 || d.Shaped > 15 || d.Measured > 20 || d.Painted > 21 {
-		t.Errorf("to a new page: %+v, want only the page's nodes", d)
-	}
-}
-
-// TestRouterHiddenPagesWait checks that the pages a router keeps hidden
-// run their bindings but lay out nothing until they show again (#3465).
-func TestRouterHiddenPagesWait(t *testing.T) {
-	for _, tr := range []PageTransition{PageNone, PageAuto} {
-		r := NewRouter("/a")
-		r.Transition = tr
-		word := NewSignal("x")
-		tt := NewTester(func() {
-			r.View(func(rt *Route) {
-				p := rt.Path()
-				for i := range 20 {
-					Text(func() string { return fmt.Sprintf("%s %d %s", p, i, word.Get()) })
-				}
-			})
-		}, 300, 800)
-		r.Push("/b")
-		tt.Advance(2 * time.Second)
-		before := tt.Stats()
-		word.Set("a much longer word")
-		tt.Frame()
-		after := tt.Stats()
-		if m, s := after.Measured-before.Measured, after.Shaped-before.Shaped; m != 20 || s != 20 {
-			t.Errorf("transition %v: measured %d, shaped %d texts, want the 20 shown", tr, m, s)
+func TestRouterAnimation(t *testing.T) {
+	r := NewRouter("/notes")
+	r.Animation = &Animation{Duration: 100 * time.Millisecond, Ease: Linear}
+	tt, now := clockTester(func(c *context) {
+		r.coreView(c, func(rt *Route) { coreText(c, "Page "+rt.Path()) })
+	}, 400, 300)
+	at := func(s string) float32 {
+		for _, n := range tt.rt.labels {
+			if n.text == s {
+				return tt.rt.states[n.id].x
+			}
 		}
-		// Shown again, the page is laid out as its texts are now.
-		r.Back()
-		tt.Advance(2 * time.Second)
-		rect, ok := tt.Find("/a 3 a much longer word")
-		if !ok || rect.W < 100 {
-			t.Errorf("transition %v: back, the text is at %v (%v)", tr, rect, ok)
-		}
-		tt.Close()
+		t.Fatalf("no %q among %q", s, tt.Texts())
+		return 0
+	}
+	r.Push("/notes/1")
+	tt.Frame()
+	*now = now.Add(50 * time.Millisecond)
+	tt.Frame()
+	if x := at("Page /notes/1"); x < 195 || x > 205 {
+		t.Errorf("halfway along its curve, the page is at %v", x)
+	}
+	*now = now.Add(60 * time.Millisecond)
+	tt.Frame()
+	if x := at("Page /notes/1"); x != 0 || len(tt.rt.c.root.first.children()) != 1 {
+		t.Errorf("once in, the page is at %v", x)
+	}
+	// A spring slides the page as long as it takes to settle.
+	r.Animation = &Snappy
+	r.Push("/notes/1/2")
+	tt.Frame()
+	*now = now.Add(150 * time.Millisecond)
+	tt.Frame()
+	if x := at("Page /notes/1/2"); x <= 0 || x >= 200 {
+		t.Errorf("sprung partway, the page is at %v", x)
+	}
+	*now = now.Add(2 * time.Second)
+	tt.Frame()
+	if x := at("Page /notes/1/2"); x != 0 || tt.rt.animating {
+		t.Errorf("sprung in, the page is at %v", x)
 	}
 }

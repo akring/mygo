@@ -1,4 +1,4 @@
-//go:build darwin && !ios && !mygo_noinspector && !ios
+//go:build darwin && !mygo_noinspector
 
 package automation
 

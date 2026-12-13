@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo/internal/gpu"
 	"github.com/egoist/mygo/internal/shader"
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,11 +14,11 @@ import (
 func TestWideColors(t *testing.T) {
 	s := MustCompile("package main\nvar Tint vec4\nfunc Fragment() vec4 { return Tint }\n")
 	tint := s.Uniform("Tint")
-	vivid := style.Oklch(0.7, 0.3, 30) // beyond sRGB's reds
+	vivid := ui.Oklch(0.7, 0.3, 30) // beyond sRGB's reds
 	var narrow, wide ui.ShaderInput
-	view := func() {
-		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
-			narrow = s.input(p, r, r, Options{Values: s.NewValues().Color(tint, style.RGB(255, 0, 0))}, ui.Point{})
+	view := func(c *ui.Context) {
+		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+			narrow = s.input(p, r, r, Options{Values: s.NewValues().Color(tint, ui.RGB(255, 0, 0))}, ui.Point{})
 			wide = s.input(p, r, r, Options{Uniforms: map[string]any{"Tint": vivid}}, ui.Point{})
 		})
 	}

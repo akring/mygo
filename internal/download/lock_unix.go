@@ -1,4 +1,4 @@
-//go:build (darwin && !ios) || dragonfly || freebsd || (linux && !android) || netbsd || openbsd
+//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd
 
 package download
 

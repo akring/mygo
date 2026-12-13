@@ -1,15 +1,15 @@
-//go:build darwin && !ios
+//go:build darwin
 
 package e2e
 
 import (
 	"image"
+	"sync/atomic"
 	"testing"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/internal/darwin"
 	"github.com/egoist/mygo/internal/wait"
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,20 +24,12 @@ const (
 // squaresWidth is the width of a row of n squares.
 func squaresWidth(n int) int { return squareMargin + n*(squareSide+squareMargin) }
 
-// squares shows n squares in a row, as many as n says.
-func squares(n ui.Reader[int]) ui.Element {
-	return ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(squareMargin), style.Gap(squareMargin),
-		style.Background(style.RGB(235, 235, 250))).Children(func() {
-		indices := func() []int {
-			s := make([]int, n.Get())
-			for i := range s {
-				s[i] = i
-			}
-			return s
+// squares shows n squares in a row.
+func squares(c *ui.Context, n int) {
+	ui.Row(c).Fill().Padding(squareMargin).Gap(squareMargin).Background(ui.RGB(235, 235, 250)).Children(func() {
+		for range n {
+			ui.Box(c).Size(squareSide, squareSide).Background(ui.RGB(220, 30, 30))
 		}
-		ui.For(indices, func(i int) int { return i }, func(_ int) {
-			ui.Box().Style(style.Width(squareSide), style.Height(squareSide), style.Background(style.RGB(220, 30, 30)))
-		})
 	})
 }
 
@@ -111,28 +103,20 @@ func TestContentWindowResizeRightAfterFrame(t *testing.T) {
 	// transaction, as the layer takes the new one during it.
 	t.Run("from its view", func(t *testing.T) {
 		var w *mygo.Window
-		n := ui.NewSignal(5)
-		fit := 5 // the squares the window fits, on the main thread
+		n, fit := 5, 5 // squares, set on the main thread
 		w = newWindow(t, mygo.WindowOptions{
-			Title: "Resized from its view", Width: squaresWidth(5), Height: squaresTall, UseContentSize: true,
-			Content: ui.View(func() {
-				// The frame painting the new squares resizes the window.
-				row := squares(n)
-				row.Draw(func(*ui.Painter, ui.Rect) {
-					if k := n.Peek(); k != fit {
-						fit = k
-						w.SetContentSize(squaresWidth(fit), squaresTall)
-					}
-				})
-				ui.Effect(func() {
-					n.Get()
-					row.Repaint()
-				})
+			Title: "Resized from its view", Width: squaresWidth(n), Height: squaresTall, UseContentSize: true,
+			Content: ui.View(func(c *ui.Context) {
+				if n != fit {
+					fit = n
+					w.SetContentSize(squaresWidth(fit), squaresTall)
+				}
+				squares(c, fit)
 			}),
 		})
 		shows(t, w, squaresWidth(5))
 		for _, k := range []int{2, 5} {
-			mygo.RunOnMain(func() { n.Set(k) })
+			w.Update(func() { n = k })
 			shows(t, w, squaresWidth(k))
 		}
 	})
@@ -143,29 +127,25 @@ func TestContentWindowResizeRightAfterFrame(t *testing.T) {
 	// change takes them again, which changes the layer.
 	t.Run("after an idle frame", func(t *testing.T) {
 		var w *mygo.Window
-		n := ui.NewSignal(5)
+		var n atomic.Int32 // squares, set by the test
+		n.Store(5)
 		asked := squaresWidth(5) // the width last asked for, on the main thread
 		w = newWindow(t, mygo.WindowOptions{
 			Title: "Resized after a frame", Width: asked, Height: squaresTall, UseContentSize: true,
-			Content: ui.View(func() {
-				// The frame painting the new squares asks for the size.
-				row := squares(n)
-				row.Draw(func(*ui.Painter, ui.Rect) {
-					if width := squaresWidth(n.Peek()); width != asked {
-						asked = width
-						w.Update(func() { w.SetContentSize(width, squaresTall) })
-					}
-				})
-				ui.Effect(func() {
-					n.Get()
-					row.Repaint()
-				})
+			Content: ui.View(func(c *ui.Context) {
+				k := int(n.Load())
+				if width := squaresWidth(k); width != asked {
+					asked = width
+					w.Update(func() { w.SetContentSize(width, squaresTall) })
+				}
+				squares(c, k)
 			}),
 		})
 		shows(t, w, squaresWidth(5))
 		for _, k := range []int{2, 5} {
 			idle(t, w)
-			mygo.RunOnMain(func() { n.Set(k) })
+			n.Store(int32(k))
+			w.Invalidate()
 			shows(t, w, squaresWidth(k))
 		}
 	})
@@ -175,23 +155,23 @@ func TestContentWindowResizeRightAfterFrame(t *testing.T) {
 	// from the backend's queue in a pass of its own, and never showed
 	// either.
 	t.Run("after an idle frame and a pause", func(t *testing.T) {
-		n := ui.NewSignal(5)
-		var row ui.Element // main thread only
+		var n atomic.Int32 // squares, set by the test
+		n.Store(5)
 		w := newWindow(t, mygo.WindowOptions{
 			Title: "Resized after a pause", Width: squaresWidth(5), Height: squaresTall, UseContentSize: true,
-			Content: ui.View(func() { row = squares(n) }),
+			Content: ui.View(func(c *ui.Context) { squares(c, int(n.Load())) }),
 		})
 		shows(t, w, squaresWidth(5))
 		for _, k := range []int{2, 5} {
 			idle(t, w)
 			// A frame of the old size, which takes the drawables again.
-			mygo.RunOnMain(func() { row.Repaint() })
+			w.Invalidate()
 			eventually(t, "a frame after the idle one", func() (drawn bool) {
 				mygo.RunOnMain(func() { trimmed, _ := darwin.TestDrawablesTrimmed(w.NativeHandle()); drawn = !trimmed })
 				return drawn
 			})
+			n.Store(int32(k))
 			mygo.RunOnMain(func() {
-				n.Set(k)
 				darwin.TestPauseFrames(w.NativeHandle())
 				w.SetContentSize(squaresWidth(k), squaresTall)
 			})

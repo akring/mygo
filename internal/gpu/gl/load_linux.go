@@ -1,9 +1,4 @@
-//go:build linux && !android && (amd64 || arm64)
-
-// On Linux desktops the GL renderer draws only in tests and benchmarks
-// (Offscreen, with EGL): it is the renderer of browsers and Android, whose
-// pixels CI checks there against the CPU's. Linux's windows draw with
-// Vulkan (package vulkan), and no app on Linux links this package.
+//go:build linux && (amd64 || arm64)
 
 package gl
 
@@ -24,7 +19,14 @@ var (
 	epoxyGLVersion    func() int32
 	epoxyIsDesktopGL  func() bool
 	epoxyHasExtension func(name string) bool
-	eglCurrentContext func() uintptr // eglGetCurrentContext, where libepoxy has EGL
+	currentGDKContext func() uintptr // gdk_gl_context_get_current, when GDK is loaded
+
+	// GTK's functions of a GtkGLArea's context, when GTK is loaded
+	// (MakeAreaCurrent).
+	gdkClearCurrent    func()                     // gdk_gl_context_clear_current
+	gtkAreaContext     func(area uintptr) uintptr // gtk_gl_area_get_context
+	gtkAreaMakeCurrent func(area uintptr)         // gtk_gl_area_make_current
+	gtkAreaAttach      func(area uintptr)         // gtk_gl_area_attach_buffers
 
 	glGetString             func(name uint32) uintptr
 	glGetError              func() uint32
@@ -182,8 +184,22 @@ func load() error {
 			return
 		}
 		direct(lib)
-		if sym, err := purego.Dlsym(lib, "epoxy_eglGetCurrentContext"); err == nil && sym != 0 {
-			purego.RegisterFunc(&eglCurrentContext, **(**uintptr)(unsafe.Pointer(&sym)))
+		// GDK is loaded in apps, where its context tells when GTK
+		// realized the area again; tests make contexts of their own.
+		if sym, err := purego.Dlsym(purego.RTLD_DEFAULT, "gdk_gl_context_get_current"); err == nil && sym != 0 {
+			purego.RegisterFunc(&currentGDKContext, sym)
+		}
+		gtk := map[string]any{
+			"gdk_gl_context_clear_current": &gdkClearCurrent, "gtk_gl_area_get_context": &gtkAreaContext,
+			"gtk_gl_area_make_current": &gtkAreaMakeCurrent, "gtk_gl_area_attach_buffers": &gtkAreaAttach,
+		}
+		for name, f := range gtk {
+			sym, err := purego.Dlsym(purego.RTLD_DEFAULT, name)
+			if err != nil || sym == 0 {
+				gdkClearCurrent = nil // all or none
+				break
+			}
+			purego.RegisterFunc(f, sym)
 		}
 	})
 	return errLoad
@@ -248,13 +264,47 @@ func direct(lib uintptr) {
 	}
 }
 
-// currentContext returns EGL's current context, which the renderer was
-// made in.
+// MakeAreaCurrent makes the context of a GtkGLArea current again, with the
+// area's framebuffer bound, when it no longer is during the area's render
+// signal, and reports whether OpenGL has a current context after. GTK
+// makes the area's context current before the signal, but what a frame
+// runs before it draws, as a window that a button's action creates, shows
+// or hides, can leave another context current, or none: GDK's
+// gdk_window_hide clears the current context of the window it hides, and
+// disposing a context makes EGL's current one none. GDK remembers the
+// context it last made current and does nothing when asked for it again,
+// so the area's context is made current again past that memory: cleared
+// first, then made current.
+func MakeAreaCurrent(area uintptr) bool {
+	if load() != nil {
+		return false
+	}
+	if area == 0 || gdkClearCurrent == nil || currentGDKContext == nil {
+		return hasContext()
+	}
+	ctx, has := gtkAreaContext(area), hasContext()
+	if !needsRestore(ctx, currentGDKContext(), has) {
+		return has
+	}
+	gdkClearCurrent()
+	gtkAreaMakeCurrent(area)
+	gtkAreaAttach(area)
+	return hasContext()
+}
+
+// needsRestore reports whether the context of a GtkGLArea, area, must be
+// made current again before drawing into the area: GDK has another
+// context current, current, or OpenGL none at all, has false, whatever
+// GDK thinks. An area without a context has none to make current.
+func needsRestore(area, current uintptr, has bool) bool {
+	return area != 0 && (current != area || !has)
+}
+
 func currentContext() uintptr {
-	if eglCurrentContext == nil {
+	if currentGDKContext == nil {
 		return 0
 	}
-	return eglCurrentContext()
+	return currentGDKContext()
 }
 
 func goString(p uintptr) string {

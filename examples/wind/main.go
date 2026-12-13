@@ -30,16 +30,16 @@ import (
 const windowW, windowH = 1100, 720
 
 func main() {
-	a := newApp(rand.Uint32())
+	s := newApp(rand.Uint32())
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:   "Wind",
 			Width:   windowW,
 			Height:  windowH,
-			Content: ui.View(a.view),
+			Content: ui.View(s.view),
 		})
 		// The atlases are drawn between the window's frames.
-		a.tex.later = win.Update
+		s.tex.later = win.Update
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

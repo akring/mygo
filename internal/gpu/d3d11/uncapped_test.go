@@ -3,9 +3,7 @@
 package d3d11
 
 import (
-	"fmt"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -129,16 +127,15 @@ func presentsHeld(t *testing.T, r *Renderer, posted chan func()) {
 // present paced while the window changes size, as they would without it:
 // a frame of a new size without tearing, the others without tearing too,
 // each waiting for the composition that shows it, one that changed nothing
-// for the next refresh, and none making a call that may wait long on the
-// main thread (uncapped.go); and that once the swap chain settled, frames
-// present uncapped again. Uncapped frames flooding DWM as it resized the
-// window had a present take 2 s on a Radeon 780M; WARP, without a display,
-// may not show that, but the frames are those of a live resize, the size
-// changing every other frame, and their calls are checked, not their time,
-// which is the runner's. Real DXGI takes DXGI_PRESENT_DO_NOT_WAIT, and a
-// frame of a new size that it refused for a refresh, as WARP on a busy
-// runner may, waits to present (holdFrame) and presents before the frame
-// after draws.
+// for the next refresh, and none taking long (uncapped.go); and that once
+// the swap chain settled, frames present uncapped again. Uncapped frames
+// flooding DWM as it resized the window had a present take 2 s on a
+// Radeon 780M; WARP, without a display, may not show that, but the frames
+// are those of a live resize, the size changing every other frame, and no
+// frame may take near as long. Real DXGI takes DXGI_PRESENT_DO_NOT_WAIT,
+// and a frame of a new size that it refused for a refresh, as WARP on a
+// busy runner may, waits to present (holdFrame) and presents before the
+// frame after draws.
 func TestUncappedResizePaced(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -147,21 +144,13 @@ func TestUncappedResizePaced(t *testing.T) {
 	var composed atomic.Int32
 	defer func(f func(_, _ time.Duration)) { awaitRefresh = f }(awaitRefresh)
 	awaitRefresh = func(_, _ time.Duration) { composed.Add(1) }
-	// A call to DwmFlush under way from another test returns first; as
-	// awaitRefresh calls none here, any is a frame's, on the main thread.
-	if done := inFlightFlush(); done != nil {
-		wait.For(t, "the window manager", done)
-	}
-	var flushed atomic.Int32
-	defer func(f func()) { dwmFlushCall = f }(dwmFlushCall)
-	dwmFlushCall = func() { flushed.Add(1) }
-	// Real DXGI presents, each call's arguments and result recorded.
+	// Real DXGI presents, each call's flags and result recorded.
 	var calls []presentResult
 	defer func(f func(_, _, _ uintptr, _ *presentParameters) uintptr) { presentCall = f }(presentCall)
 	present := presentCall
 	presentCall = func(sc, sync, flags uintptr, params *presentParameters) uintptr {
 		hr := present(sc, sync, flags, params)
-		calls = append(calls, presentResult{sync, flags, uint32(hr)})
+		calls = append(calls, presentResult{flags, uint32(hr)})
 		return hr
 	}
 	// A frame waiting to present presents once DXGI takes it, which it
@@ -170,20 +159,21 @@ func TestUncappedResizePaced(t *testing.T) {
 	defer func(d time.Duration) { maxHeld = d }(maxHeld)
 	maxHeld = wait.Guard
 	pacing.Uncapped = true
+	// Frames come far sooner than half of it after the last change, so the
+	// swap chain settles only once the size stops changing.
+	settleDelay = time.Second
 	for _, newRenderer := range []func(uintptr) (*Renderer, error){New, NewComposed} {
 		r, err := newRenderer(hiddenWindow(t, 200, 150))
 		if err != nil {
 			t.Skip("no Direct3D 11:", err)
 		}
-		uncappedResize(t, r, &composed, &flushed, &calls)
+		uncappedResize(t, r, &composed, &calls)
 		r.Release()
 	}
 }
 
-// presentResult is a call to Present: its sync interval, its flags and
-// what it returned.
+// presentResult is a call to Present: its flags and what it returned.
 type presentResult struct {
-	sync  uintptr
 	flags uintptr
 	hr    uint32
 }
@@ -206,10 +196,8 @@ func (c presentResult) stillDrawing() bool {
 	return c.flags&presentDoNotWait != 0 && c.hr == dxgiErrorWasStillDrawing
 }
 
-func uncappedResize(t *testing.T, r *Renderer, composed, flushed *atomic.Int32, calls *[]presentResult) {
+func uncappedResize(t *testing.T, r *Renderer, composed *atomic.Int32, calls *[]presentResult) {
 	t.Helper()
-	// The swap chain settles only once the size stops changing, below.
-	settleDelay = 2 * wait.Guard
 	kind := "window"
 	if r.composed {
 		kind = "composition"
@@ -234,32 +222,25 @@ func uncappedResize(t *testing.T, r *Renderer, composed, flushed *atomic.Int32, 
 		}
 		return true
 	}
+	const tooLong = 200 * time.Millisecond
 	colors := []scene.Color{{R: 24, G: 24, B: 27, A: 255}, {R: 250, G: 250, B: 250, A: 255}}
 	n := 0
 	// frame draws and presents a frame of w×h, which changes what it starts
 	// with and the background unless same, and reports whether it waited to
 	// start: a swap chain for composition shows no background, and a frame
-	// changing it alone would present nothing. The frame may make no call
-	// that waits long: none to DwmFlush, whose wait is another thread's
-	// (awaitRefresh), and none to Present that waits for a refresh, nor,
-	// while resizing, for room in the swap chain.
+	// changing it alone would present nothing.
 	frame := func(w, h int, same bool) bool {
 		t.Helper()
 		waited := ready()
 		if !same {
 			n++
 		}
-		presents := len(*calls)
+		start := time.Now()
 		if err := r.Render(&scene.Scene{Width: w, Height: h, Clear: colors[n%2], Background: colors[n%2]}); err != nil {
 			t.Fatal(err)
 		}
-		for _, c := range (*calls)[presents:] {
-			if c.sync != 0 || r.resizing && c.flags&presentDoNotWait == 0 {
-				t.Errorf("%s: a %dx%d frame, resizing %v, presented with sync interval %d, flags %#x", kind, w, h, r.resizing, c.sync, c.flags)
-			}
-		}
-		if flushed.Load() != 0 {
-			t.Fatalf("%s: a %dx%d frame, resizing %v, called DwmFlush on the main thread", kind, w, h, r.resizing)
+		if d := time.Since(start); d > tooLong {
+			t.Errorf("%s: a %dx%d frame took %v, resizing %v", kind, w, h, d, r.resizing)
 		}
 		return waited
 	}
@@ -341,7 +322,7 @@ func uncappedResize(t *testing.T, r *Renderer, composed, flushed *atomic.Int32, 
 	}
 	// Once the size stopped changing, a frame settles the swap chain, and
 	// frames present uncapped again.
-	settleDelay = 0
+	time.Sleep(settleDelay/2 + 10*time.Millisecond)
 	frame(w, h, false)
 	if r.resizing || r.bw != w || r.bh != h {
 		t.Fatalf("%s: settled: resizing %v, buffers %dx%d; want %dx%d", kind, r.resizing, r.bw, r.bh, w, h)
@@ -368,16 +349,14 @@ func uncappedResize(t *testing.T, r *Renderer, composed, flushed *atomic.Int32, 
 // and its last change, to the uncapped frames once the swap chain settled.
 // A resize the app made with SetWindowPos had a present take 2 s on a
 // Radeon 780M, at its first frame or after its last change, while the
-// frame of a new size called DwmFlush on the main thread. The waits are
-// checked by their calls, not their time, which is the runner's: DwmFlush
-// never called on the main thread, where it is told and not made, and the
-// main thread's waits for DWM bounded by two refreshes at most.
+// frame of a new size called DwmFlush on the main thread.
 func TestUncappedResizeWhileDWMStalls(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	defer func(on bool) { pacing.Uncapped = on }(pacing.Uncapped)
 	defer func(d time.Duration) { settleDelay = d }(settleDelay)
 	pacing.Uncapped = true
+	settleDelay = 400 * time.Millisecond
 	// A frame DXGI refused waits to present for as long as it does here;
 	// TestUncappedRefusedThroughSettle has one held maxHeld present on
 	// another goroutine.
@@ -396,15 +375,7 @@ func TestUncappedResizeWhileDWMStalls(t *testing.T) {
 		}
 		dwmFlushCall = f
 	}(dwmFlushCall)
-	var m mainWaits
-	m.main = threadID()
-	dwmFlushCall = func() {
-		if threadID() == m.main {
-			m.flushed.Add(1)
-			return
-		}
-		<-stalled
-	}
+	dwmFlushCall = func() { <-stalled }
 	// Count the waits of frames of a new size, the only ones with no least.
 	var shown atomic.Int32
 	defer func(f func(_, _ time.Duration)) { awaitRefresh = f }(awaitRefresh)
@@ -413,9 +384,6 @@ func TestUncappedResizeWhileDWMStalls(t *testing.T) {
 		if least == 0 {
 			shown.Add(1)
 		}
-		if threadID() == m.main {
-			m.most = max(m.most, most)
-		}
 		await(least, most)
 	}
 	for _, newRenderer := range []func(uintptr) (*Renderer, error){New, NewComposed} {
@@ -423,18 +391,9 @@ func TestUncappedResizeWhileDWMStalls(t *testing.T) {
 		if err != nil {
 			t.Skip("no Direct3D 11:", err)
 		}
-		resizeWhileDWMStalls(t, r, &shown, &m)
+		resizeWhileDWMStalls(t, r, &shown)
 		r.Release()
 	}
-}
-
-// mainWaits is what the main thread, main, waited for DWM: the calls to
-// DwmFlush it made (flushed), and the longest bound of its waits for a
-// refresh (most), which only it changes.
-type mainWaits struct {
-	main    uintptr
-	flushed atomic.Int32
-	most    time.Duration
 }
 
 // inFlightFlush returns what closes once the call to DwmFlush under way
@@ -442,31 +401,21 @@ type mainWaits struct {
 func inFlightFlush() <-chan struct{} {
 	dwmFlush.Lock()
 	defer dwmFlush.Unlock()
-	if !dwmFlush.busy {
-		return nil
-	}
-	ev := newEvent(false)
-	dwmFlush.waiters = append(dwmFlush.waiters, ev)
-	done := make(chan struct{})
-	go func() {
-		waitHandle(ev, waitInfinite)
-		closeHandle(ev)
-		close(done)
-	}()
-	return done
+	return dwmFlush.done
 }
 
-func resizeWhileDWMStalls(t *testing.T, r *Renderer, shown *atomic.Int32, m *mainWaits) {
+func resizeWhileDWMStalls(t *testing.T, r *Renderer, shown *atomic.Int32) {
 	t.Helper()
-	// The swap chain settles only once the test has it (below), however
-	// long the runner takes between two frames.
-	settleDelay = 2 * wait.Guard
 	kind := "window"
 	if r.composed {
 		kind = "composition"
 	}
 	posted := make(chan func(), 16)
 	r.SetPost(func(f func()) { posted <- f })
+	// Two refreshes, the longest a frame waits, and time for a slow
+	// machine to draw, far below the 2 s seen: WARP on a busy Windows
+	// ARM64 runner has taken 235 ms for a frame of a new size.
+	tooLong := 2*r.cost.refreshPeriod() + 500*time.Millisecond
 	colors := []scene.Color{{R: 24, G: 24, B: 27, A: 255}, {R: 250, G: 250, B: 250, A: 255}}
 	n := 0
 	// frame draws a frame of w×h, changing the background, once it can, as
@@ -481,15 +430,12 @@ func resizeWhileDWMStalls(t *testing.T, r *Renderer, shown *atomic.Int32, m *mai
 			}
 		}
 		n++
-		period := r.cost.refreshPeriod()
-		m.most = 0
+		start := time.Now()
 		if err := r.Render(&scene.Scene{Width: w, Height: h, Background: colors[n%2]}); err != nil {
 			t.Fatal(err)
 		}
-		// The longest a frame waits for DWM: two refreshes.
-		if bound := 2 * max(period, r.cost.refreshPeriod()); m.flushed.Load() != 0 || m.most > bound {
-			t.Fatalf("%s: a %dx%d frame, resizing %v: %d calls to DwmFlush on the main thread, a wait for a refresh of %v at most; want none, %v at most",
-				kind, w, h, r.resizing, m.flushed.Load(), m.most, bound)
+		if d := time.Since(start); d > tooLong {
+			t.Errorf("%s: a %dx%d frame took %v, resizing %v; want at most %v", kind, w, h, d, r.resizing, tooLong)
 		}
 	}
 	frame(200, 150)
@@ -523,12 +469,10 @@ func resizeWhileDWMStalls(t *testing.T, r *Renderer, shown *atomic.Int32, m *mai
 		frame(w, h)
 		frame(w, h)
 	}
-	if !r.resizing {
-		t.Fatalf("%s: the swap chain settled while the test changed its size", kind)
+	// The frames after the last change, until one settles the swap chain.
+	for end := time.Now().Add(settleDelay/2 + 20*time.Millisecond); time.Now().Before(end); {
+		frame(w, h)
 	}
-	// The frame after the last change that settleDelay/2 later the settle
-	// timer asks for settles the swap chain.
-	settleDelay = 0
 	frame(w, h)
 	if r.resizing || r.bw != w || r.bh != h {
 		t.Fatalf("%s: settled: resizing %v, buffers %dx%d; want %dx%d", kind, r.resizing, r.bw, r.bh, w, h)
@@ -553,16 +497,14 @@ func resizeWhileDWMStalls(t *testing.T, r *Renderer, shown *atomic.Int32, m *mai
 // Present here refuses for as long as the test says, as it would while DWM
 // is held up, and only then; a frame waits for as long as it refuses
 // (TestUncappedHeldFrameGivenUp bounds that). The paced default, and frames
-// once the swap chain settled, present without the flag. What the main
-// thread does is checked by its calls, not their time, which is the
-// runner's: while resizing, every present has the flag, and one call, a
-// frame or what the renderer posts, tries Present for a refresh at most
-// (showSoon), each try a millisecond after the last.
+// once the swap chain settled, present without the flag.
 func TestUncappedResizePresentRefused(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	defer func(on bool) { pacing.Uncapped = on }(pacing.Uncapped)
 	defer func(d time.Duration) { settleDelay = d }(settleDelay)
+	// The swap chain settles only once the test stops changing the size.
+	settleDelay = time.Second
 	defer func(f func(_, _ time.Duration)) { awaitRefresh = f }(awaitRefresh)
 	awaitRefresh = func(_, _ time.Duration) {}
 	// A hidden window's frame latency object is not signaled: paced frames
@@ -582,9 +524,6 @@ func TestUncappedResizePresentRefused(t *testing.T) {
 			if err != nil {
 				t.Skip("no Direct3D 11:", err)
 			}
-			// The swap chain settles only once the test has it (below),
-			// however long the runner takes between two frames.
-			settleDelay = 2 * wait.Guard
 			p = refusingPresent{}
 			presentRefused(t, r, &p)
 			r.Release()
@@ -593,42 +532,29 @@ func TestUncappedResizePresentRefused(t *testing.T) {
 }
 
 // refusingPresent stands for Present: while refuse, it refuses presents
-// with DXGI_PRESENT_DO_NOT_WAIT, counting them, and, given hold, holds
-// those without it, as DXGI would for DWM, counting them (waited), until
-// the test lets them return (releaseHeld); it counts those it took
-// (presented); flags are those of every call. With untilWaits, it stops
-// refusing once that many calls waited, ResizeBuffers too (resize), as
-// DXGI on a Radeon 780M took no frame with the flag after a resize's last
-// ones were refused, for seconds, until the app made a call that waited;
-// waitedOnMain counts the calls that waited on main, the test's thread,
-// which it does not hold, and held has those held now, which heldCh tells
-// of; overheld counts those it let go itself, after wait.Guard: the main
-// thread waited for them. acceptedAt is when it stopped refusing so, and
-// takenAt when it took a frame after. frame is the test's count of the
-// frames it began: takenFrame is what it was when the frame was taken,
-// and returnedFrame what it was when the main thread ran the end of the
-// call that waited, which the test sets (returned). With limit, it
-// refuses at most limit presents since the since'th refused, and takes the
-// ones after, saying so (overran): a call that tries Present with no bound
-// then fails, rather than hang. The calls may come from another goroutine
-// (goAside): fakeMu guards what they change.
+// with DXGI_PRESENT_DO_NOT_WAIT, counting them, and, given stall, waits
+// that long in those without it, as DXGI would for DWM, counting them
+// (waited); it counts those it took (presented); flags are those of every
+// call. With untilWaits, it stops refusing once that many calls waited,
+// ResizeBuffers too (resize), as DXGI on a Radeon 780M took no frame with
+// the flag after a resize's last ones were refused, for seconds, until the
+// app made a call that waited; waitedOnMain counts the calls that waited on
+// main, the test's thread, and stalling those waiting now; acceptedAt is
+// when it stopped refusing so, and takenAt when it took a frame after. The
+// calls may come from another goroutine (goAside): fakeMu guards what they
+// change.
 type refusingPresent struct {
-	refuse                    bool
-	hold                      bool
-	refused, presented        int
-	waited                    int
-	flags                     []uintptr
-	untilWaits                int
-	main                      uintptr
-	waitedOnMain              int
-	held                      []chan struct{}
-	heldCh                    chan struct{}
-	overheld                  int
-	frame                     int
-	acceptedAt, takenAt       time.Time
-	returnedFrame, takenFrame int
-	limit, since              int
-	overran                   bool
+	refuse             bool
+	stall              time.Duration
+	refused, presented int
+	waited             int
+	flags              []uintptr
+	untilWaits         int
+	main               uintptr
+	waitedOnMain       int
+	stalling           int
+	acceptedAt         time.Time
+	takenAt            time.Time
 }
 
 var fakeMu sync.Mutex
@@ -649,9 +575,7 @@ func (p *refusingPresent) call(present func(_, _, _ uintptr, _ *presentParameter
 		fakeMu.Lock()
 		p.flags = append(p.flags, flags)
 		if flags&presentDoNotWait != 0 {
-			if p.limit > 0 && p.refused-p.since >= p.limit {
-				p.overran = true
-			} else if p.refuse {
+			if p.refuse {
 				p.refused++
 				fakeMu.Unlock()
 				return dxgiErrorWasStillDrawing
@@ -668,7 +592,7 @@ func (p *refusingPresent) call(present func(_, _, _ uintptr, _ *presentParameter
 		fakeMu.Lock()
 		p.presented++
 		if !p.acceptedAt.IsZero() && p.takenAt.IsZero() {
-			p.takenAt, p.takenFrame = time.Now(), p.frame
+			p.takenAt = time.Now()
 		}
 		fakeMu.Unlock()
 		return present(sc, sync, flags, params)
@@ -684,68 +608,28 @@ func (p *refusingPresent) resize(resizeBuffers func(_, _, _, _, _ uintptr) uintp
 	}
 }
 
-// wait holds the call while Present refuses frames, given hold, until
-// the test lets it return (releaseHeld), and stops refusing once
-// untilWaits calls waited. A call on the main thread, which the test
-// runs, is counted and not held.
+// wait waits stall while Present refuses frames, and stops refusing once
+// untilWaits calls waited.
 func (p *refusingPresent) wait() {
 	fakeMu.Lock()
-	if !p.refuse || !p.hold {
+	if !p.refuse || p.stall == 0 {
 		fakeMu.Unlock()
 		return
 	}
 	p.waited++
-	var release chan struct{}
 	if p.main != 0 && threadID() == p.main {
 		p.waitedOnMain++
-	} else {
-		release = make(chan struct{})
-		p.held = append(p.held, release)
-		select {
-		case p.heldCh <- struct{}{}:
-		default: // the test has been told already
-		}
 	}
+	stall := p.stall
+	p.stalling++
 	fakeMu.Unlock()
-	if release != nil {
-		select {
-		case <-release:
-		case <-time.After(wait.Guard):
-			fakeMu.Lock()
-			p.overheld++
-			fakeMu.Unlock()
-		}
-	}
+	time.Sleep(stall)
 	fakeMu.Lock()
+	p.stalling--
 	if p.untilWaits > 0 && p.waited >= p.untilWaits {
 		p.refuse, p.acceptedAt, p.takenAt = false, time.Now(), time.Time{}
-		p.returnedFrame, p.takenFrame = 0, 0
 	}
 	fakeMu.Unlock()
-}
-
-// returned tells that the main thread ran the end of a call made on
-// another goroutine at the frame'th frame: the renderer then knows it
-// returned. The first such end after Present stopped refusing is the
-// call's that waited.
-func (p *refusingPresent) returned(frame int) {
-	fakeMu.Lock()
-	defer fakeMu.Unlock()
-	if !p.refuse && !p.acceptedAt.IsZero() && p.returnedFrame == 0 {
-		p.returnedFrame = frame
-	}
-}
-
-// releaseHeld lets the calls held in calls (from p.held) return.
-func (p *refusingPresent) releaseHeld(calls []chan struct{}) {
-	fakeMu.Lock()
-	defer fakeMu.Unlock()
-	for _, c := range calls {
-		if i := slices.Index(p.held, c); i >= 0 {
-			p.held = slices.Delete(p.held, i, i+1)
-			close(c)
-		}
-	}
 }
 
 // state returns a copy of p, taken while no call changes it.
@@ -753,8 +637,7 @@ func (p *refusingPresent) state() refusingPresent {
 	fakeMu.Lock()
 	defer fakeMu.Unlock()
 	c := *p
-	c.flags = slices.Clone(p.flags)
-	c.held = slices.Clone(p.held)
+	c.flags = append([]uintptr(nil), p.flags...)
 	return c
 }
 
@@ -780,31 +663,9 @@ func presentRefused(t *testing.T, r *Renderer, p *refusingPresent) {
 	}
 	posted := make(chan func(), 16)
 	r.SetPost(func(f func()) { posted <- f })
-	// onMain runs what the main thread runs, a frame or what the renderer
-	// posted, and checks its calls to Present: uncapped and resizing, each
-	// with DXGI_PRESENT_DO_NOT_WAIT, as one without waits for DXGI, and
-	// tried for a refresh at most, each try a millisecond after the last
-	// (showSoon), which is that many tries and one; twice that, should the
-	// period read from DWM change meanwhile, and more refused are taken
-	// (overran), so that a call that tries with no bound fails here.
-	onMain := func(what string, f func()) {
-		t.Helper()
-		from := len(p.flags)
-		p.since, p.limit, p.overran = p.refused, 2*int(r.cost.refreshPeriod()/time.Millisecond)+2, false
-		f()
-		if p.overran {
-			t.Fatalf("%s: %s tried Present %d times, refused; want a refresh's tries at most", kind, what, p.refused-p.since)
-		}
-		p.limit = 0
-		if !r.uncapped || !r.resizing {
-			return
-		}
-		for _, fl := range p.flags[from:] {
-			if fl&presentDoNotWait == 0 {
-				t.Fatalf("%s: %s, resizing, presented with flags %#x; want DXGI_PRESENT_DO_NOT_WAIT", kind, what, p.flags[from:])
-			}
-		}
-	}
+	// A refresh, which Present is tried for, and time for a slow machine
+	// to draw, far below the 2 s seen.
+	tooLong := r.cost.refreshPeriod() + 200*time.Millisecond
 	colors := []scene.Color{{R: 24, G: 24, B: 27, A: 255}, {R: 250, G: 250, B: 250, A: 255}}
 	n := 0
 	// render draws a frame of w×h, changing what it starts with and the
@@ -814,16 +675,13 @@ func presentRefused(t *testing.T, r *Renderer, p *refusingPresent) {
 	render := func(w, h int) {
 		t.Helper()
 		n++
-		onMain(fmt.Sprintf("a %dx%d frame", w, h), func() {
-			if err := r.Render(&scene.Scene{Width: w, Height: h, Clear: colors[n%2], Background: colors[n%2]}); err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
-	// next runs the next thing the renderer posts.
-	next := func(what string) {
-		t.Helper()
-		onMain("what the renderer posted", wait.For(t, kind+": "+what, posted))
+		start := time.Now()
+		if err := r.Render(&scene.Scene{Width: w, Height: h, Clear: colors[n%2], Background: colors[n%2]}); err != nil {
+			t.Fatal(err)
+		}
+		if d := time.Since(start); r.uncapped && d > tooLong {
+			t.Errorf("%s: a %dx%d frame took %v, resizing %v; want at most %v", kind, w, h, d, r.resizing, tooLong)
+		}
 	}
 	// ready has the next frame wait until it can draw, as the window host
 	// does, running what the renderer posts meanwhile.
@@ -834,7 +692,7 @@ func presentRefused(t *testing.T, r *Renderer, p *refusingPresent) {
 			return
 		}
 		for !woke {
-			next("what the frame after waits for")
+			wait.For(t, kind+": what the frame after waits for", posted)()
 		}
 	}
 	frame := func(w, h int) {
@@ -869,8 +727,8 @@ func presentRefused(t *testing.T, r *Renderer, p *refusingPresent) {
 	}
 
 	// A frame of a new size, which Present refuses for longer than a
-	// refresh, returns to the window's messages after a refresh's tries,
-	// and waits to present.
+	// refresh, returns to the window's messages within about that, and
+	// waits to present.
 	p.refuse = true
 	w, h = w+17, h+9
 	ready()
@@ -889,7 +747,11 @@ func presentRefused(t *testing.T, r *Renderer, p *refusingPresent) {
 	}
 	// Tried again after the composition, it waits again while refused.
 	refused := p.refused
-	next("the composition the frame waits for")
+	start := time.Now()
+	wait.For(t, kind+": the composition the frame waits for", posted)()
+	if d := time.Since(start); d > tooLong {
+		t.Errorf("%s: trying the frame again took %v; want at most %v", kind, d, tooLong)
+	}
 	if woke || !r.unpresented || !r.refreshing || p.refused == refused {
 		t.Fatalf("%s: tried again while refused: woken %v, unpresented %v, refreshing %v, %d more refused; want waiting, unpresented, refused",
 			kind, woke, r.unpresented, r.refreshing, p.refused-refused)
@@ -899,7 +761,7 @@ func presentRefused(t *testing.T, r *Renderer, p *refusingPresent) {
 	p.refuse = false
 	presented := p.presented
 	for !woke {
-		next("the frame's present and its composition")
+		wait.For(t, kind+": the frame's present and its composition", posted)()
 	}
 	if r.unpresented || p.presented != presented+1 {
 		t.Fatalf("%s: once taken: unpresented %v, %d presents; want one", kind, r.unpresented, p.presented-presented)
@@ -925,17 +787,15 @@ func presentRefused(t *testing.T, r *Renderer, p *refusingPresent) {
 	if p.presented != presented+1 {
 		t.Fatalf("%s: the frame refused presented after the one that took its place", kind)
 	}
-	if !r.resizing {
-		t.Fatalf("%s: the swap chain settled while the test changed its size", kind)
-	}
 
-	// The frame after the last change that settleDelay/2 later the settle
-	// timer asks for settles the swap chain, and frames then present
-	// without the flag.
-	settleDelay = 0
+	// The frames after the last change, until one settles the swap chain,
+	// then present without the flag.
+	for end := time.Now().Add(settleDelay/2 + 20*time.Millisecond); time.Now().Before(end); {
+		frame(w, h)
+	}
 	frame(w, h)
-	if r.resizing || r.bw != w || r.bh != h {
-		t.Fatalf("%s: settled: resizing %v, buffers %dx%d; want %dx%d", kind, r.resizing, r.bw, r.bh, w, h)
+	if r.resizing {
+		t.Fatalf("%s: the swap chain did not settle", kind)
 	}
 	from = len(p.flags)
 	for range 3 {
@@ -961,13 +821,7 @@ func TestUncappedHeldFrameGivenUp(t *testing.T) {
 	defer runtime.UnlockOSThread()
 	defer func(on bool) { pacing.Uncapped = on }(pacing.Uncapped)
 	defer func(d time.Duration) { settleDelay = d }(settleDelay)
-	// The swap chain never settles: the frames after the one presented on
-	// another goroutine present paced, while it changes size. With a
-	// second, a runner that took settleDelay/2 from the resize's last
-	// change to one of them (Windows x64) had that frame settle the swap
-	// chain, ResizeBuffers put off on another goroutine, and it presented
-	// nothing.
-	settleDelay = 2 * wait.Guard
+	settleDelay = time.Second
 	defer func(d time.Duration) { maxHeld = d }(maxHeld)
 	defer func(f func(_, _ time.Duration)) { awaitRefresh = f }(awaitRefresh)
 	awaitRefresh = func(_, _ time.Duration) {}
@@ -1127,7 +981,7 @@ func heldGivenUp(t *testing.T, r *Renderer, p *refusingPresent, asked *int) {
 // returned; then the swap chain settles, and frames present uncapped
 // again, with tearing where the system has it. Here Present refuses
 // frames with the flag until a call to Present without it, or to
-// ResizeBuffers, waited, and only then: on the Radeon 780M, DXGI
+// ResizeBuffers, waited stall, and only then: on the Radeon 780M, DXGI
 // took no frame with the flag for seconds after a resize's last frames
 // were refused (before maxHeld bounded them), and a frame that then
 // waited in ResizeBuffers and Present took 994 ms, frames coming after
@@ -1135,16 +989,10 @@ func heldGivenUp(t *testing.T, r *Renderer, p *refusingPresent, asked *int) {
 // the flag again and an event query said the GPU was done, never making a
 // call that waits, 4 resizes of 70 put every frame off for good, and
 // nothing presented again; this test then fails with frames put off for
-// good. A call that waits is held until the main thread ran a frame, or
-// what the renderer posted, that began while the call was held and
-// returned, which a wait for the call on the main thread would never do:
-// the fake then lets the call go after wait.Guard, and the test fails.
-// Once DXGI takes frames again, the first frame begun after the
-// renderer ran the end of the call that waited presents, and frames
-// present uncapped again once the swap chain settled. Nothing here
-// measures time: a frame on a busy runner may take long, as WARP's
-// Present on the main thread does (220 ms on Windows ARM64), and still
-// wait for nothing it must not.
+// good. While Present refuses, or a call waits stall, no frame, nor
+// anything the renderer posts, may take over a refresh and 200 ms; once
+// DXGI takes frames again, a frame presents within that, and frames
+// present uncapped within recoverBy.
 func TestUncappedRefusedThroughSettle(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -1163,8 +1011,6 @@ func TestUncappedRefusedThroughSettle(t *testing.T) {
 	presentCall = p.call(presentCall)
 	defer func(f func(_, _, _, _, _ uintptr) uintptr) { resizeBuffersCall = f }(resizeBuffersCall)
 	resizeBuffersCall = p.resize(resizeBuffersCall)
-	// A test that failed lets the calls it held return.
-	t.Cleanup(func() { p.releaseHeld(p.state().held) })
 	pacing.Uncapped = true
 	for _, newRenderer := range []func(uintptr) (*Renderer, error){New, NewComposed} {
 		r, err := newRenderer(hiddenWindow(t, 200, 150))
@@ -1172,11 +1018,15 @@ func TestUncappedRefusedThroughSettle(t *testing.T) {
 			t.Skip("no Direct3D 11:", err)
 		}
 		// Release waited for the calls made on another goroutine.
-		p = refusingPresent{hold: true, main: threadID(), heldCh: make(chan struct{}, 1)}
+		p = refusingPresent{stall: 300 * time.Millisecond, main: threadID()}
 		refusedThroughSettle(t, r, &p)
 		r.Release()
 	}
 }
+
+// recoverBy is how soon after DXGI takes frames again frames present
+// uncapped, the swap chain settled (TestUncappedRefusedThroughSettle).
+const recoverBy = time.Second
 
 func refusedThroughSettle(t *testing.T, r *Renderer, p *refusingPresent) {
 	t.Helper()
@@ -1184,33 +1034,39 @@ func refusedThroughSettle(t *testing.T, r *Renderer, p *refusingPresent) {
 	if r.composed {
 		kind = "composition"
 	}
+	// A refresh, which Present is tried for, and time for a slow machine
+	// to draw, far below the 994 ms seen.
+	tooLong := r.cost.refreshPeriod() + 200*time.Millisecond
+	// DXGI takes frames again once a call waited: the frame refused waits
+	// maxHeld, Present tried a refresh, and the call then waits stall.
+	waitBy := maxHeld + 2*tooLong + p.stall
 	posted := make(chan func(), 16)
 	r.SetPost(func(f func()) { posted <- f })
 	colors := []scene.Color{{R: 24, G: 24, B: 27, A: 255}, {R: 250, G: 250, B: 250, A: 255}}
 	n := 0
-	// mainRuns runs what the main thread runs, a frame or what the
-	// renderer posted, and then lets the calls held as it began return:
-	// it returned without waiting for them. Had it waited for one, the
-	// call itself or one waiting for it on another goroutine, it would
-	// have returned only once the fake let the call go, after wait.Guard.
-	mainRuns := func(what string, f func()) {
+	// timed runs what the main thread runs, a frame or what the renderer
+	// posted, and checks that it returns soon when it began while Present
+	// refused, or a call waited stall: what a wait on DXGI on the main
+	// thread, the call itself or one waiting for it on another goroutine,
+	// would hold past tooLong. Before and after, nothing here waits stall,
+	// and a frame makes the calls an uncapped one makes, Present waiting
+	// for the GPU (uncapped.go), which WARP on a busy CI runner takes past
+	// tooLong now and then (305 ms, of a frame presenting uncapped again).
+	timed := func(what string, f func()) {
 		t.Helper()
-		held := p.state().held
+		s := p.state()
+		start := time.Now()
 		f()
-		if s := p.state(); s.overheld != 0 {
-			t.Fatalf("%s: %s waited for a call held on another thread (resizing %v, gave up %v, aside %q)", kind, what, r.resizing, r.gaveUp, r.aside)
+		if d := time.Since(start); (s.refuse || s.stalling != 0) && d > tooLong {
+			t.Errorf("%s: %s took %v (resizing %v, gave up %v, aside %q); want at most %v", kind, what, d, r.resizing, r.gaveUp, r.aside, tooLong)
 		}
-		p.releaseHeld(held)
 	}
 	// render draws a frame of w×h at once, changing what it starts with
 	// and the background, as an animation does.
 	render := func(w, h int) {
 		t.Helper()
 		n++
-		fakeMu.Lock()
-		p.frame = n
-		fakeMu.Unlock()
-		mainRuns("a frame", func() {
+		timed("a frame", func() {
 			if err := r.Render(&scene.Scene{Width: w, Height: h, Clear: colors[n%2], Background: colors[n%2]}); err != nil {
 				t.Fatal(err)
 			}
@@ -1251,8 +1107,7 @@ func refusedThroughSettle(t *testing.T, r *Renderer, p *refusingPresent) {
 	}
 	// ready has the next frame wait until it can draw, as the window host
 	// does, running what the renderer posts meanwhile, and drawing a frame
-	// at once while a call waits on another goroutine (putOffNow), which
-	// lets a call held then return.
+	// at once while a call waits on another goroutine (putOffNow).
 	ready := func(w, h int) {
 		t.Helper()
 		woke := false
@@ -1260,17 +1115,7 @@ func refusedThroughSettle(t *testing.T, r *Renderer, p *refusingPresent) {
 			return
 		}
 		for !woke {
-			select {
-			case f := <-posted:
-				ended := r.asideEnded
-				mainRuns("what the renderer posted", f)
-				if ended != nil && r.asideEnded != ended {
-					p.returned(n)
-				}
-			case <-p.heldCh: // a call waits on another goroutine
-			case <-time.After(wait.Guard):
-				t.Fatalf("%s: what the frame after waits for never happened (waited %v)", kind, wait.Guard)
-			}
+			timed("what the renderer posted", wait.For(t, kind+": what the frame after waits for", posted))
 			putOffNow(w, h)
 		}
 	}
@@ -1318,28 +1163,30 @@ func refusedThroughSettle(t *testing.T, r *Renderer, p *refusingPresent) {
 		return time.Now()
 	}
 	// recovers draws frames of w×h, as an animation does, until frames
-	// present uncapped again, and checks that DXGI took frames again, a
-	// call having waited off the main thread, and that the first frame
-	// begun after the renderer learned the call returned presented.
-	// Frames begun before, as the call returns on another goroutine, are
-	// put off, as many as the runner draws meanwhile. Frames put off for
-	// good fail it after wait.Guard.
+	// present uncapped again, and checks that DXGI takes frames again
+	// within waitBy of refusing them, a call having waited off the main
+	// thread, then presents a frame within tooLong, and frames present
+	// uncapped within recoverBy.
 	recovers := func(w, h int, refusedAt time.Time) {
 		t.Helper()
 		frames := 0
 		for r.resizing || r.gaveUp || r.aside != "" {
-			if time.Since(refusedAt) > wait.Guard {
-				s := p.state()
-				t.Fatalf("%s: frames put off for good: refusing %v %v after Present began to, %d frames since, %d calls waited (%d on the main thread), resizing %v, gave up %v, aside %q, says %q",
-					kind, s.refuse, time.Since(refusedAt), frames, s.waited, s.waitedOnMain, r.resizing, r.gaveUp, r.aside, r.FrameInfo())
+			s := p.state()
+			if s.refuse && time.Since(refusedAt) > waitBy {
+				t.Fatalf("%s: frames put off for good: Present still refuses %v after it began, %d frames since, %d calls waited (%d on the main thread), resizing %v, gave up %v, aside %q, says %q",
+					kind, time.Since(refusedAt), frames, s.waited, s.waitedOnMain, r.resizing, r.gaveUp, r.aside, r.FrameInfo())
+			}
+			if !s.refuse && time.Since(s.acceptedAt) > recoverBy {
+				t.Fatalf("%s: not recovered %v after DXGI took frames again: %d frames since Present refused, resizing %v, gave up %v, aside %q, says %q",
+					kind, time.Since(s.acceptedAt), frames, r.resizing, r.gaveUp, r.aside, r.FrameInfo())
 			}
 			frame(w, h)
 			frames++
 		}
 		s := p.state()
-		if s.refuse || s.waitedOnMain != 0 || s.returnedFrame == 0 || s.takenAt.IsZero() || s.takenFrame-s.returnedFrame > 1 {
-			t.Fatalf("%s: recovered: refusing %v, %d calls waited on the main thread, the call that waited returned %v, a frame taken %v, %d frames after it returned; want none, within the frame after",
-				kind, s.refuse, s.waitedOnMain, s.returnedFrame != 0, !s.takenAt.IsZero(), s.takenFrame-s.returnedFrame)
+		if s.refuse || s.waitedOnMain != 0 || s.takenAt.IsZero() || s.takenAt.Sub(s.acceptedAt) > tooLong {
+			t.Fatalf("%s: recovered: refusing %v, %d calls waited on the main thread, a frame taken %v after DXGI took frames again (taken %v); want none, within %v",
+				kind, s.refuse, s.waitedOnMain, s.takenAt.Sub(s.acceptedAt), !s.takenAt.IsZero(), tooLong)
 		}
 		if r.bw != w || r.bh != h || r.w != w || r.h != h {
 			t.Fatalf("%s: recovered: showing %dx%d in %dx%d buffers; want %dx%d, settled", kind, r.w, r.h, r.bw, r.bh, w, h)
@@ -1359,7 +1206,7 @@ func refusedThroughSettle(t *testing.T, r *Renderer, p *refusingPresent) {
 	// the settle came first where the runner took settleDelay/2 from the
 	// resize's last change to that frame (Windows ARM64): with no frame
 	// refused, the swap chain settled as it does, ResizeBuffers called on
-	// the main thread, which then waited. The test, not the
+	// the main thread, which then waited stall. The test, not the
 	// renderer, had DXGI start refusing at the settle, which nothing tells
 	// the renderer.
 	w, h := 200, 150
@@ -1396,7 +1243,7 @@ func refusedThroughSettle(t *testing.T, r *Renderer, p *refusingPresent) {
 	// The window goes on changing size within the buffers, as the user
 	// drags its border, so that the swap chain does not settle.
 	for i := 0; p.state().waited == waited; i++ {
-		if time.Since(refusedAt) > wait.Guard {
+		if time.Since(refusedAt) > waitBy {
 			t.Fatalf("%s: no call waited %v after Present refused (aside %q, gave up %v)", kind, time.Since(refusedAt), r.aside, r.gaveUp)
 		}
 		w += 1 - 2*(i%2) // a pixel wider, then back

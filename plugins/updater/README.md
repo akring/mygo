@@ -23,7 +23,9 @@ and "Check for Updates…" in the app's menu:
 }},
 ```
 
-Its window is drawn in native UI, so it needs no webview.
+Apps whose windows all show native UI use `native.Plugin` (package
+`github.com/egoist/mygo/plugins/updater/native`) instead: the same window
+drawn in native UI, with no webview.
 
 It speaks the user's language (English, Chinese, Dutch, French, German,
 Italian, Japanese, Korean, Polish, Portuguese, Russian, Spanish, Turkish,

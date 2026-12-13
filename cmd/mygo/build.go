@@ -20,7 +20,6 @@ type buildOptions struct {
 	skipDMG       bool
 	skipNotarize  bool
 	skipInstaller bool              // no Windows installer, nor NSIS for it
-	maxSize       int64             // the most bytes a compiled program may have (-max-size), 0 for no limit
 	pkg           string            // directory of the main package
 	work          string            // for generated files
 	overlay       map[string]string // go build -overlay entries (the frontend)
@@ -32,8 +31,7 @@ mygo.json, then compiles the app with the frontendDist files embedded, served
 at mygo://localhost/. macOS gets a signed .app bundle and a
 "<slug>-<version>-<arch>.dmg" disk image (slug in mygo.json, by default
 the name in lower case), without the arch for darwin/universal, whose
-window invites dragging the app to Applications, and with "pkg" in
-macos.formats an installer package of it; other platforms get an
+window invites dragging the app to Applications; other platforms get an
 executable. Linux also gets the app as
 <slug>-<version>-linux-<arch>.tar.gz with install.sh, which installs it
 for the user in ~/.local, where it can update itself, and the packages of
@@ -54,13 +52,10 @@ downloads on Windows when it is not installed; -skip-installer leaves both
 out.
 
 Set macos.signingIdentity in mygo.json (or -sign) to a Developer ID to ship
-outside the Mac App Store, and macos.notarize to notarize the app and the disk image.
-Off a Mac, macos.signCommand signs the app instead, e.g. with rcodesign,
-before the update files take it.
+outside the Mac App Store, and macos.notarize to notarize the disk image.
 
 With updates in mygo.json and the key of mygo keygen in
-MYGO_UPDATER_PRIVATE_KEY (and those of updates.publicKeys in
-MYGO_UPDATER_PRIVATE_KEY_<ALGORITHM>), each platform also gets a signed update archive,
+MYGO_UPDATER_PRIVATE_KEY, each platform also gets a signed update archive,
 delta updates from the last versions published (updates.deltas), and
 update-<platform>.json: publish them where updates point to.
 
@@ -68,7 +63,7 @@ The platform web (or js/wasm) builds an app of native UI for browsers into
 <out>/web: index.html, which loads the app, Go's wasm_exec.js and the app's
 WebAssembly, named by its content: a static site, to serve from anywhere.`)
 	platforms := flags.String("platform", runtime.GOOS+"/"+runtime.GOARCH, "comma separated GOOS/GOARCH targets, e.g. darwin/universal,linux/amd64,windows/amd64, or web for browsers")
-	debug := flags.Bool("debug", false, "keep development features such as the web inspector, and make Android's APK debuggable")
+	debug := flags.Bool("debug", false, "keep development features such as the web inspector")
 	skipBuildCommand := flags.Bool("skip-build-command", false, "do not run buildCommand")
 	skipDMG := flags.Bool("skip-dmg", false, "do not create a disk image for macOS")
 	skipNotarize := flags.Bool("skip-notarize", false, "do not notarize even when macos.notarize is set")
@@ -76,8 +71,6 @@ WebAssembly, named by its content: a static site, to serve from anywhere.`)
 	sign := flags.String("sign", "", `macOS signing identity (default: macos.signingIdentity, or "-" for ad hoc)`)
 	out := flags.String("o", "", "output directory (default: out from mygo.json or dist)")
 	upload := flags.Bool("upload", false, "upload the installers and updates to the GitHub release of this version (updates.github), as a draft, or to the bucket of updates.s3")
-	version := flags.String("version", "", "the version of the build, in place of mygo.json's, as a release's tag gives it (a leading v is dropped)")
-	maxSize := flags.Float64("max-size", 0, "fail when a compiled program is larger than this many MB, as a budget of the app's size")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -92,14 +85,6 @@ WebAssembly, named by its content: a static site, to serve from anywhere.`)
 	if *out != "" {
 		c.Out = *out
 	}
-	if *version != "" {
-		if err := c.setVersion(*version); err != nil {
-			return err
-		}
-	}
-	if !(*maxSize >= 0 && *maxSize <= 1<<20) {
-		return fmt.Errorf("-max-size %v is not a size in MB", *maxSize)
-	}
 	// The catalogs name the languages the packages declare.
 	if _, err := c.languages(); err != nil {
 		return err
@@ -109,14 +94,14 @@ WebAssembly, named by its content: a static site, to serve from anywhere.`)
 			return err
 		}
 	}
-	opts := buildOptions{debug: *debug, sign: c.MacOS.SigningIdentity, skipDMG: *skipDMG, skipNotarize: *skipNotarize, skipInstaller: *skipInstaller, maxSize: int64(*maxSize * (1 << 20))}
+	opts := buildOptions{debug: *debug, sign: c.MacOS.SigningIdentity, skipDMG: *skipDMG, skipNotarize: *skipNotarize, skipInstaller: *skipInstaller}
 	if *sign != "" {
 		opts.sign = *sign
 	}
 	if c.MacOS.Notarize != nil && !opts.skipNotarize && opts.sign == "-" {
 		return fmt.Errorf("notarization needs a Developer ID signing identity: set macos.signingIdentity or pass -sign")
 	}
-	if c.MacOS.ProvisioningProfile != "" && c.MacOS.SignCommand == "" && opts.sign == "-" && slices.ContainsFunc(targets, func(p string) bool { return strings.HasPrefix(p, "darwin/") }) {
+	if c.MacOS.ProvisioningProfile != "" && opts.sign == "-" && slices.ContainsFunc(targets, func(p string) bool { return strings.HasPrefix(p, "darwin/") }) {
 		// Before building anything, as codesign would.
 		return errProfileAdHoc
 	}
@@ -161,24 +146,11 @@ WebAssembly, named by its content: a static site, to serve from anywhere.`)
 	if opts.overlay, err = frontendFiles(c, opts.pkg, work); err != nil {
 		return err
 	}
-	if !opts.debug {
-		if err := catalogOverlay(c, work, opts.overlay); err != nil {
-			return err
-		}
-	}
 
 	var built []string
 	for _, p := range targets {
 		if isWebPlatform(p) {
 			paths, err := buildWeb(c, opts)
-			built = append(built, paths...)
-			if err != nil {
-				return err
-			}
-			continue
-		}
-		if mobile, ok := mobilePlatform(p); ok {
-			paths, err := mobile(c, opts)
 			built = append(built, paths...)
 			if err != nil {
 				return err
@@ -219,17 +191,14 @@ func buildPlatforms(raw string) ([]string, error) {
 		if isWebPlatform(p) {
 			continue
 		}
-		if _, ok := mobilePlatform(p); ok {
-			continue
-		}
 		goos, goarch, ok := strings.Cut(p, "/")
 		if !ok || goos == "" || goarch == "" || strings.Contains(goarch, "/") {
-			return nil, fmt.Errorf("invalid platform %q, want GOOS/GOARCH, web, ios or android", p)
+			return nil, fmt.Errorf("invalid platform %q, want GOOS/GOARCH or web", p)
 		}
 		switch goos {
 		case "darwin", "linux", "windows":
 		default:
-			return nil, fmt.Errorf("unsupported build platform %q: use darwin, linux, windows, web, ios or android", p)
+			return nil, fmt.Errorf("unsupported build platform %q: use darwin, linux, windows or web", p)
 		}
 	}
 	return targets, nil
@@ -308,14 +277,11 @@ func buildPlatform(c *Config, goos, goarch string, opts buildOptions) ([]string,
 				return err
 			}
 			flags := []string{"-trimpath", "-ldflags", ldflags}
-			flags = append(flags, productionTags(opts.debug, updateTags(c)...)...)
+			flags = append(flags, productionTags(opts.debug)...)
 			if overlay != "" {
 				flags = append(flags, "-overlay", overlay)
 			}
-			if err := goBuild(context.Background(), c, t, out, []string{"GOOS=" + goos, "GOARCH=" + arch}, flags...); err != nil {
-				return err
-			}
-			return checkSize(out, opts.maxSize)
+			return goBuild(context.Background(), c, t, out, []string{"GOOS=" + goos, "GOARCH=" + arch}, flags...)
 		}()
 		return t.end(err, "Compiled "+goos+"/"+arch)
 	}
@@ -363,14 +329,16 @@ func buildPlatform(c *Config, goos, goarch string, opts buildOptions) ([]string,
 		if slices.ContainsFunc(res, inProject) {
 			logf("Made universal binaries of the code in %s and %s", filepath.Join(resourcesDir, "darwin-arm64"), filepath.Join(resourcesDir, "darwin-amd64"))
 		}
-		// Before the disk image and the update files, which take the
-		// bundle as signed.
-		if err := signApp(c, app, opts.sign); err != nil {
+		var t *task
+		if runtime.GOOS == "darwin" {
+			t = con.start("Signing " + filepath.Base(app))
+		}
+		if err := t.end(codesign(c, app, opts.sign, true), "Signed "+filepath.Base(app)); err != nil {
 			return nil, err
 		}
 		artifacts = append(artifacts, app)
 		switch {
-		case opts.skipDMG || !c.MacOS.builds("dmg"):
+		case opts.skipDMG:
 		case runtime.GOOS != "darwin":
 			warnf("Skipping the disk image: it needs macOS")
 		default:
@@ -379,17 +347,6 @@ func buildPlatform(c *Config, goos, goarch string, opts buildOptions) ([]string,
 				return nil, err
 			}
 			artifacts = append(artifacts, dmg)
-		}
-		switch {
-		case !c.MacOS.builds("pkg"):
-		case runtime.GOOS != "darwin":
-			warnf("Skipping the installer package: it needs macOS")
-		default:
-			pkg, err := buildPkg(c, app, stage, goarch, opts)
-			if err != nil {
-				return nil, err
-			}
-			artifacts = append(artifacts, pkg)
 		}
 	case "windows":
 		exe := filepath.Join(stage, name+".exe")
@@ -514,21 +471,16 @@ func buildPlatform(c *Config, goos, goarch string, opts buildOptions) ([]string,
 // update files, which install.sh installs and updates from, and returns
 // their paths.
 func writeLinuxPackages(c *Config, stage, target, goarch string, installed []string) ([]string, error) {
-	// The Linux packages the app's own packages name in their manifests.
-	manifests, err := c.linuxManifests(goarch)
-	if err != nil {
-		return nil, err
-	}
 	var written []string
 	if _, ok := debArch[goarch]; ok && c.Linux.builds("deb") {
-		deb, err := writeDeb(c, stage, c.slug(), goarch, installed, manifests)
+		deb, err := writeDeb(c, stage, c.slug(), goarch, installed)
 		if err != nil {
 			return nil, err
 		}
 		written = append(written, deb)
 	}
 	if _, ok := rpmArch[goarch]; ok && c.Linux.builds("rpm") {
-		rpm, err := writeRpm(c, stage, c.slug(), goarch, installed, manifests)
+		rpm, err := writeRpm(c, stage, c.slug(), goarch, installed)
 		if err != nil {
 			return nil, err
 		}
@@ -543,7 +495,7 @@ func writeLinuxPackages(c *Config, stage, target, goarch string, installed []str
 	// has it.
 	if _, ok := archArch[goarch]; ok && c.Linux.builds("pkgbuild") {
 		archive := files[slices.IndexFunc(files, func(f string) bool { return strings.HasSuffix(f, ".tar.gz") })]
-		pkg, err := writePKGBUILD(c, stage, c.slug(), goarch, installed, archive, manifests)
+		pkg, err := writePKGBUILD(c, stage, c.slug(), goarch, installed, archive)
 		if err != nil {
 			return nil, err
 		}
@@ -567,10 +519,10 @@ func keepInspector() bool { return os.Getenv("MYGO_INSPECTOR") == "1" }
 const noDownloadTag = "mygo_nodownload"
 
 // productionTags returns the -tags of a build: those GOFLAGS sets, which a
-// -tags flag would override, extra, and in a production build the
-// downloader's and the inspector's unless it keeps it.
-func productionTags(debug bool, extra ...string) []string {
-	if debug && len(extra) == 0 {
+// -tags flag would override, the downloader's, and the inspector's in a
+// production build unless it keeps it.
+func productionTags(debug bool) []string {
+	if debug {
 		return nil
 	}
 	var tags []string
@@ -579,12 +531,9 @@ func productionTags(debug bool, extra ...string) []string {
 			tags = append(tags, v)
 		}
 	}
-	tags = append(tags, extra...)
-	if !debug {
-		tags = append(tags, noDownloadTag)
-		if !keepInspector() {
-			tags = append(tags, inspectorTag)
-		}
+	tags = append(tags, noDownloadTag)
+	if !keepInspector() {
+		tags = append(tags, inspectorTag)
 	}
 	return []string{"-tags", strings.Join(tags, ",")}
 }
@@ -674,24 +623,6 @@ func sysoFiles(pkg string) []string {
 // writes.
 func mygoSyso(name string) bool {
 	return strings.HasPrefix(name, "mygo_windows_") && strings.HasSuffix(name, ".syso")
-}
-
-// checkSize fails when the compiled program at path has more than max bytes
-// (-max-size); max 0 is no limit. It checks executables, Android's
-// libraries and the WebAssembly of browsers, not iOS's archive, which Xcode
-// links.
-func checkSize(path string, max int64) error {
-	if max <= 0 {
-		return nil
-	}
-	st, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if st.Size() > max {
-		return fmt.Errorf("%s is %s, over -max-size (%s)", filepath.Base(path), formatSize(st.Size()), formatSize(max))
-	}
-	return nil
 }
 
 func sizeOf(path string) string {

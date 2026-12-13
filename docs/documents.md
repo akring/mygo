@@ -32,13 +32,12 @@ func main() {
 		},
 		Equal: func(a, b string) bool { return a == b },
 		Window: func(doc *mygo.Document[string]) *mygo.Window {
-			text := ui.NewSignal(doc.Content())
+			text := doc.Content()
 			var win *mygo.Window
-			win = mygo.NewWindow(mygo.WindowOptions{Content: ui.View(func() {
-				ui.Effect(func() { doc.Set(text.Get()) })
-				ui.TextArea(text).Style(s.Width(s.Fill), s.Height(s.Fill))
+			win = mygo.NewWindow(mygo.WindowOptions{Content: ui.View(func(c *ui.Context) {
+				ui.TextArea(c, &text).Fill().OnChange(func() { doc.Set(text) })
 			})})
-			doc.OnReload(func() { win.Update(func() { text.Set(doc.Content()) }) })
+			doc.OnReload(func() { text = doc.Content(); win.Update(func() {}) })
 			return win
 		},
 	})
@@ -290,10 +289,7 @@ for them:
 ]
 ```
 
-On Android, `fileAssociations` also adds the app to the Share sheet for their
-MIME types; shared files are copied into the app's cache before
-`App.OnOpenFile` receives their paths. On Linux and Windows every file opened
-starts the app again: call
+On Linux and Windows every file opened starts the app again: call
 `App.RequestSingleInstanceLock` so that the first instance opens them.
 
 A file that is open already focuses its window. On macOS the app stays open

@@ -74,11 +74,7 @@ func usePublishedSwift(dir, name string, f nativelib.File) (nativeBuild, error) 
 		return nativeBuild{}, t.end(err, "")
 	}
 	for _, e := range entries {
-		switch p := filepath.Join(out, e.Name()); {
-		case p == b.dylib:
-		case strings.HasSuffix(e.Name(), ".bundle") && e.IsDir():
-			b.resources = append(b.resources, p)
-		default:
+		if p := filepath.Join(out, e.Name()); p != b.dylib {
 			b.frameworks = append(b.frameworks, p)
 		}
 	}

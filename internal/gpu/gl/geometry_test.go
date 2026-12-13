@@ -1,4 +1,4 @@
-//go:build linux && !android && (amd64 || arm64)
+//go:build linux && (amd64 || arm64)
 
 package gl
 
@@ -31,9 +31,6 @@ func TestGeometryOptimizationsPreservePixels(t *testing.T) {
 	for _, c := range gputest.MaskedCases() {
 		cases = append(cases, fixture{"masked/" + c.Name, c.Scene})
 	}
-	for _, c := range gputest.NestedClipsCases() {
-		cases = append(cases, fixture{"nested/" + c.Name, c.Scene})
-	}
 	cases = append(cases,
 		fixture{"transformed", gputest.TransformedScene()},
 		fixture{"perspective", gputest.PerspectiveScene()},
@@ -58,9 +55,9 @@ func TestGeometryOptimizationsPreservePixels(t *testing.T) {
 						t.Fatal(err)
 					}
 					want := read()
-					r.b.NoCull, r.b.NoShadowSplit, r.b.NoRingSplit, r.b.NoShareClips = true, true, true, true
+					r.b.NoCull, r.b.NoShadowSplit, r.b.NoRingSplit = true, true, true
 					for _, canvas := range r.canvases {
-						canvas.b.NoCull, canvas.b.NoShadowSplit, canvas.b.NoRingSplit, canvas.b.NoShareClips = true, true, true, true
+						canvas.b.NoCull, canvas.b.NoShadowSplit, canvas.b.NoRingSplit = true, true, true
 					}
 					// Render every canvas again under the reference policy, rather
 					// than comparing against its already optimized cached texture.
@@ -69,7 +66,7 @@ func TestGeometryOptimizationsPreservePixels(t *testing.T) {
 						t.Fatal(err)
 					}
 					if got := read(); !bytes.Equal(got, want) {
-						t.Fatal("culling, split scissors or shared clips changed pixels")
+						t.Fatal("culling or split scissors changed pixels")
 					}
 				})
 			}

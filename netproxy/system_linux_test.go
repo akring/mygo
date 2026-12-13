@@ -1,4 +1,4 @@
-//go:build linux && !android && (amd64 || arm64) && !android
+//go:build linux && (amd64 || arm64)
 
 package netproxy
 

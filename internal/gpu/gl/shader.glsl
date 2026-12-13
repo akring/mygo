@@ -31,14 +31,12 @@ layout(location = 13) in vec4 aTransform2; // the projective row's g and h, and 
 
 uniform vec2 uSize;
 
-// The fragment shader's inputs take 55 components. OpenGL ES 3.0 promises
-// 60, and some drivers count a few of their own in them (Mali's Bifrost
-// three, #3061), so the instance's whole numbers share one input (vFlags):
-// bit 0 is Transform0.w, bits 1 and 2 Transform1.w, bit 3 Transform2.z,
-// bits 4 to 7 the kind (Params.x) and the bits from 8 Params.y.
-flat out vec3 vTransform0;
-flat out vec3 vTransform1;
-flat out vec2 vTransform2;
+// The frame point times its projective divisor, and the divisor: they
+// interpolate in perspective to what divides into the frame point.
+out vec3 vWorld;
+flat out vec4 vTransform0;
+flat out vec4 vTransform1;
+flat out vec4 vTransform2;
 out vec4 vPoint; // the position in pixels, and the texture coordinates
 flat out vec4 vRect;
 flat out vec4 vRadii;
@@ -50,9 +48,7 @@ flat out vec4 vGrad;
 flat out vec4 vWidths;
 flat out vec4 vClip;
 flat out vec4 vClipRadii;
-flat out float vParam;	 // Params.z: the sigma, the paint, nearest or the down
-flat out float vOpacity; // Params.w
-flat out highp uint vFlags;
+flat out vec4 vParams;
 
 // frameH returns the frame point of local p, in homogeneous coordinates.
 vec3 frameH(vec2 p) {
@@ -83,9 +79,10 @@ void main() {
 	h = frameH(p);
 	gl_Position = vec4(h.xy / uSize * vec2(2.0, -2.0) + h.z * vec2(-1.0, 1.0), 0.0, h.z);
 	vPoint = vec4(p, aUV.xy + (p - aRect.xy) / aRect.zw * (aUV.zw - aUV.xy));
-	vTransform0 = aTransform0.xyz;
-	vTransform1 = aTransform1.xyz;
-	vTransform2 = aTransform2.xy;
+	vWorld = h;
+	vTransform0 = aTransform0;
+	vTransform1 = aTransform1;
+	vTransform2 = aTransform2;
 	vRect = aRect;
 	vRadii = aRadii;
 	vInner = aInner;
@@ -96,19 +93,17 @@ void main() {
 	vWidths = aUV;
 	vClip = aClip;
 	vClipRadii = aClipRadii;
-	vParam = aParams.z;
-	vOpacity = aParams.w;
-	vFlags = uint(aTransform0.w > 0.5) | uint(aTransform1.w + 0.5) << 1 | uint(aTransform2.z > 0.5) << 3 |
-			 uint(aParams.x + 0.5) << 4 | uint(aParams.y + 0.5) << 8;
+	vParams = aParams;
 }
 
 #endif
 
 #if defined(FRAGMENT) || defined(EFFECT)
 
-flat in vec3 vTransform0;
-flat in vec3 vTransform1;
-flat in vec2 vTransform2;
+in vec3 vWorld;
+flat in vec4 vTransform0;
+flat in vec4 vTransform1;
+flat in vec4 vTransform2;
 in vec4 vPoint;
 flat in vec4 vRect;
 flat in vec4 vRadii;
@@ -120,18 +115,7 @@ flat in vec4 vGrad;
 flat in vec4 vWidths;
 flat in vec4 vClip;
 flat in vec4 vClipRadii;
-flat in float vParam;
-flat in float vOpacity;
-flat in highp uint vFlags;
-
-// The instance's whole numbers, from vFlags: Transform0.w (transformed
-// antialiasing), Transform1.w (how the clip applies), Transform2.z (the
-// divisor's constant is -1), the kind (Params.x) and Params.y.
-float transformedAA() { return float(vFlags & 1u); }
-float clipMode() { return float((vFlags >> 1) & 3u); }
-float behind() { return float((vFlags >> 3) & 1u); }
-float kindOf() { return float((vFlags >> 4) & 15u); }
-float modeOf() { return float(vFlags >> 8); }
+flat in vec4 vParams;
 
 uniform sampler2D uMask;
 uniform sampler2D uColor;
@@ -183,13 +167,11 @@ struct Frame {
 };
 Frame frameOf() {
 	Frame f;
-	f.persp = any(notEqual(vTransform2, vec2(0.0)));
-	vec3 r0 = vTransform0, r1 = vTransform1, r2 = vec3(vTransform2, 1.0 - 2.0 * behind());
+	f.persp = any(notEqual(vTransform2.xy, vec2(0.0)));
 	// In perspective, the pixel's center, as interpolating drifts: the
-	// frame's y goes down, the window's up. Otherwise the map of the local
-	// point, which takes no input of its own: drivers have few (#2687).
-	vec3 p = vec3(vPoint.xy, 1.0);
-	f.s = f.persp ? vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y) : vec2(dot(r0, p), dot(r1, p)) / dot(r2, p);
+	// frame's y goes down, the window's up.
+	f.s = f.persp ? vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y) : vWorld.xy / vWorld.z;
+	vec3 r0 = vTransform0.xyz, r1 = vTransform1.xyz, r2 = vec3(vTransform2.xy, 1.0 - 2.0 * vTransform2.z);
 	f.c0 = cross(r1, r2);
 	f.c1 = cross(r2, r0);
 	f.c2 = cross(r0, r1);
@@ -242,10 +224,10 @@ float localCoverage(vec2 p, vec4 rect, vec4 radii, float affine, Frame fr) {
 float clipCoverage() {
 	Frame fr = frameOf();
 	vec2 world = fr.s;
-	if (clipMode() < 0.5)
+	if (vTransform1.w < 0.5)
 		return rectCoverage(world, vClip, vClipRadii);
-	if (clipMode() > 1.5)
-		return localCoverage(vPoint.xy, vClip, vec4(0.0), transformedAA(), fr) *
+	if (vTransform1.w > 1.5)
+		return localCoverage(vPoint.xy, vClip, vec4(0.0), vTransform0.w, fr) *
 			   texture(uClipMask, (world - vClipRadii.xy) / vClipRadii.zw).a;
 	return texture(uClipMask, (world - vClip.xy) / vClip.zw).a;
 }
@@ -536,9 +518,9 @@ void main() {
 	vec2 p = vPoint.xy;
 	vec2 tex = vPoint.zw;
 	vec2 dtex = fwidth(tex);
-	float kind = kindOf();
+	float kind = vParams.x;
 	vec4 res;
-	float glyphCov = transformedAA() > 0.5 ? localCoverage(p, vRect, vec4(0.0), 1.0, fr) : 1.0;
+	float glyphCov = vTransform0.w > 0.5 ? localCoverage(p, vRect, vec4(0.0), 1.0, fr) : 1.0;
 	float clip = clipCoverage();
 	// The dispatch below is a chain of ifs with early returns, not one else-if chain:
 	// an else-if chain here fails to link in ANGLE's D3D11 backend on Windows (an
@@ -546,124 +528,124 @@ void main() {
 	// build exits at the link). See https://issues.chromium.org/issues/573007971 and
 	// https://bugzilla.mozilla.org/show_bug.cgi?id=2081240. The shape is load-bearing.
 	if (kind < 0.5) {
-		float outer = localCoverage(p, vRect, vRadii, transformedAA(), fr);
-		// modeOf(): 1 dashes the border, 2 paints it with the gradient (the
+		float outer = localCoverage(p, vRect, vRadii, vTransform0.w, fr);
+		// vParams.y: 1 dashes the border, 2 paints it with the gradient (the
 		// inside with plain color), 3 both.
-		bool borderPaint = modeOf() > 1.5;
-		vec4 pc = paint(p, vParam, vRect, vColor, vColor2, vGrad);
+		bool borderPaint = vParams.y > 1.5;
+		vec4 pc = paint(p, vParams.z, vRect, vColor, vColor2, vGrad);
 		res = (borderPaint ? premul(vColor) : pc) * outer;
 		vec4 bw = vWidths; // top, right, bottom, left
 		if (any(greaterThan(bw, vec4(0.0)))) {
 			vec4 ir = vec4(vRect.xy + bw.wx, vRect.zw - bw.yz - bw.wx);
-			float innerCov = (ir.z > 0.0 && ir.w > 0.0) ? localCoverage(p, ir, vInner, transformedAA(), fr) : 0.0;
+			float innerCov = (ir.z > 0.0 && ir.w > 0.0) ? localCoverage(p, ir, vInner, vTransform0.w, fr) : 0.0;
 			float bc = clamp(outer - innerCov, 0.0, 1.0);
-			float dashed = modeOf() - (borderPaint ? 2.0 : 0.0);
+			float dashed = vParams.y - (borderPaint ? 2.0 : 0.0);
 			if (dashed > 0.5) {
 				bc *= dash(p, vRect, bw);
 			}
 			vec4 b = (borderPaint ? pc * vec4(vBorder.rgb * vBorder.a, vBorder.a) : premul(vBorder)) * bc;
 			res = b + res * (1.0 - b.a);
 		}
-		fragColor = res * clip * vOpacity;
+		fragColor = res * clip * vParams.w;
 #ifdef DUAL
 		fragAlpha = fragColor.aaaa;
 #endif
 		return;
 	}
-	if (kind < 1.5 && modeOf() > 0.5) {
+	if (kind < 1.5 && vParams.y > 0.5) {
 		// An inner shadow: inside the box, what the hole, blurred, leaves.
-		float sigma = vParam;
+		float sigma = vParams.z;
 		float hole = 0.0;
 		if (vWidths.z > 0.0 && vWidths.w > 0.0) {
 			float corner = max(max(vInner.x, vInner.y), max(vInner.z, vInner.w));
-			hole = sigma > 0.0 ? boxShadow(p, vWidths, sigma, corner) : localCoverage(p, vWidths, vInner, transformedAA(), fr);
+			hole = sigma > 0.0 ? boxShadow(p, vWidths, sigma, corner) : localCoverage(p, vWidths, vInner, vTransform0.w, fr);
 		}
-		res = premul(vColor) * (localCoverage(p, vRect, vRadii, transformedAA(), fr) * (1.0 - hole));
-		fragColor = res * clip * vOpacity;
+		res = premul(vColor) * (localCoverage(p, vRect, vRadii, vTransform0.w, fr) * (1.0 - hole));
+		fragColor = res * clip * vParams.w;
 #ifdef DUAL
 		fragAlpha = fragColor.aaaa;
 #endif
 		return;
 	}
 	if (kind < 1.5) {
-		float sigma = vParam;
+		float sigma = vParams.z;
 		float corner = max(max(vRadii.x, vRadii.y), max(vRadii.z, vRadii.w));
 		float s =
-			sigma > 0.0 ? boxShadow(p, vRect, sigma, corner) : localCoverage(p, vRect, vRadii, transformedAA(), fr);
+			sigma > 0.0 ? boxShadow(p, vRect, sigma, corner) : localCoverage(p, vRect, vRadii, vTransform0.w, fr);
 		if (vWidths.z > 0.0 && vWidths.w > 0.0) {
-			s *= 1.0 - localCoverage(p, vWidths, vInner, transformedAA(), fr); // outside the box casting it
+			s *= 1.0 - localCoverage(p, vWidths, vInner, vTransform0.w, fr); // outside the box casting it
 		}
 		res = premul(vColor) * s;
-		fragColor = res * clip * vOpacity;
+		fragColor = res * clip * vParams.w;
 #ifdef DUAL
 		fragAlpha = fragColor.aaaa;
 #endif
 		return;
 	}
 	if (kind < 2.5) {
-		vec4 c = paint(p, vParam, vRect, vColor, vColor2, vGrad);
+		vec4 c = paint(p, vParams.z, vRect, vColor, vColor2, vGrad);
 		res = c *
-			  textCoverage(sampleLocal(uMask, tex, vWidths, transformedAA()).r, unpremul(c), vInner.x, vInner.y,
+			  textCoverage(sampleLocal(uMask, tex, vWidths, vTransform0.w).r, unpremul(c), vInner.x, vInner.y,
 						   vRadii) *
 			  glyphCov;
-		fragColor = res * clip * vOpacity;
+		fragColor = res * clip * vParams.w;
 #ifdef DUAL
 		fragAlpha = fragColor.aaaa;
 #endif
 		return;
 	}
 	if (kind < 3.5) {
-		res = sampleLocal(uColor, tex, vWidths, transformedAA()) * vColor.a * glyphCov;
-		fragColor = res * clip * vOpacity;
+		res = sampleLocal(uColor, tex, vWidths, vTransform0.w) * vColor.a * glyphCov;
+		fragColor = res * clip * vParams.w;
 #ifdef DUAL
 		fragAlpha = fragColor.aaaa;
 #endif
 		return;
 	}
 	if (kind < 4.5) {
-		if (modeOf() > 1.5) {
+		if (vParams.y > 1.5) {
 			// A frame of video: its luma and its chroma, converted.
-			float code = modeOf() - 2.0;
+			float code = vParams.y - 2.0;
 			float gray = code > 7.5 ? 1.0 : 0.0;
 			// The chroma covers twice its size in luma, a column or row
 			// more than an odd size has.
 			vec2 cs = vec2(textureSize(uImage, 0)) / (2.0 * vec2(textureSize(uChroma, 0)));
-			res = vec4(yuvToRGB(sampleImage(uImage, tex, vWidths, vParam, dtex).r,
-								sampleImage(uChroma, tex * cs, vWidths * cs.xyxy, vParam, dtex * cs).rg,
+			res = vec4(yuvToRGB(sampleImage(uImage, tex, vWidths, vParams.z, dtex).r,
+								sampleImage(uChroma, tex * cs, vWidths * cs.xyxy, vParams.z, dtex * cs).rg,
 								code - 8.0 * gray),
 					   1.0);
 			if (gray > 0.5) {
 				res.rgb = vec3(dot(res.rgb, vec3(0.2126, 0.7152, 0.0722)));
 			}
 		} else {
-			res = sampleImage(uImage, tex, vWidths, vParam, dtex);
-			if (modeOf() > 0.5) {
+			res = sampleImage(uImage, tex, vWidths, vParams.z, dtex);
+			if (vParams.y > 0.5) {
 				res.rgb = vec3(dot(res.rgb, vec3(0.2126, 0.7152, 0.0722)));
 			}
 		}
-		res = tint(res, vColor) * localCoverage(p, vRect, vRadii, transformedAA(), fr);
-		fragColor = res * clip * vOpacity;
+		res = tint(res, vColor) * localCoverage(p, vRect, vRadii, vTransform0.w, fr);
+		fragColor = res * clip * vParams.w;
 #ifdef DUAL
 		fragAlpha = fragColor.aaaa;
 #endif
 		return;
 	}
 	{
-		vec4 c = paint(p, vParam, vRect, vColor, vColor2, vGrad);
+		vec4 c = paint(p, vParams.z, vRect, vColor, vColor2, vGrad);
 		vec3 straight = unpremul(c);
-		if (transformedAA() > 0.5) {
+		if (vTransform0.w > 0.5) {
 			vec3 rgb = sampleLocal(uColor, tex, vWidths, 1.0).rgb;
 			res = c * textCoverage((rgb.r + rgb.g + rgb.b) / 3.0, straight, vInner.x, vInner.y, vRadii) *
 				  glyphCov;
-			fragColor = res * clip * vOpacity;
+			fragColor = res * clip * vParams.w;
 #ifdef DUAL
 			fragAlpha = fragColor.aaaa;
 #endif
 			return;
 		}
-		vec3 a = subpixelCoverage(sampleLocal(uColor, tex, vWidths, transformedAA()).rgb, straight, vInner.x,
+		vec3 a = subpixelCoverage(sampleLocal(uColor, tex, vWidths, vTransform0.w).rgb, straight, vInner.x,
 								  vInner.y, vRadii);
-		vec3 w = a * c.a * clip * vOpacity;
+		vec3 w = a * c.a * clip * vParams.w;
 		float wa = (w.r + w.g + w.b) / 3.0;
 #ifdef DUAL
 		fragColor = vec4(straight * w, wa);

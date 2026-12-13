@@ -592,9 +592,6 @@ func src(i int) ui.Rect {
 }
 
 // draw draws cell i into dst, flipped and tinted as asked.
-func (a art) draw(p *ui.Painter, i int, dst ui.Rect, o imageOptions) {
+func (a art) draw(p *ui.Painter, i int, dst ui.Rect, o ui.ImageOptions) {
 	p.ImageRegion(a.sheet, src(i), dst, o)
 }
-
-// imageOptions flip and tint the art's cells.
-type imageOptions = ui.ImageOptions

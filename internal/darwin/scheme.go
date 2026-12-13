@@ -1,9 +1,11 @@
-//go:build darwin && !ios
+//go:build darwin
 
 package darwin
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"strings"
 	"unsafe"
@@ -77,9 +79,9 @@ func readRequest(task id) *platform.SchemeRequest {
 			header.Add(goString(k), goString(send(fields, "objectForKey:", uintptr(k))))
 		}
 		if data := send(r, "HTTPBody"); data != 0 {
-			req.Body = platform.BytesBody(goBytes(data))
+			req.Body = io.NopCloser(bytes.NewReader(goBytes(data)))
 		} else if stream := send(r, "HTTPBodyStream"); stream != 0 {
-			req.Body = platform.BytesBody(readStream(stream))
+			req.Body = io.NopCloser(bytes.NewReader(readStream(stream)))
 		}
 	})
 	return req

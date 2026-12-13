@@ -27,10 +27,10 @@ func TestNativeMenuShortcuts(t *testing.T) {
 		}},
 		{Role: mygo.RoleEditMenu},
 	}))
-	w := newWindow(t, mygo.WindowOptions{Width: 300, Height: 200, Content: ui.View(func() {
-		ui.Shortcut(ui.Ctrl, ui.KeyC, func() { copied++ })
-		ui.Shortcut(ui.Ctrl, ui.KeyComma, func() { typed++ })
-		ui.Text("shortcuts")
+	w := newWindow(t, mygo.WindowOptions{Width: 300, Height: 200, Content: ui.View(func(c *ui.Context) {
+		c.OnShortcut(ui.Ctrl, ui.KeyC, func() { copied++ })
+		c.OnShortcut(ui.Ctrl, ui.KeyComma, func() { typed++ })
+		ui.Text(c, "shortcuts")
 	})})
 	const vkControl, vkShift, vkMenu, vkComma, vkEqual = 0x11, 0x10, 0x12, 0xBC, 0xBB
 	key := func(vk byte, mods ...byte) {
@@ -151,11 +151,11 @@ func TestNativeFieldPastesOnce(t *testing.T) {
 	defer mygo.App.SetMenu(prev)
 	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{{Role: mygo.RoleEditMenu}}))
 	mygo.RunOnMain(func() { mygo.Clipboard.WriteText("host.ts.net") })
-	value := ui.NewSignal("")
-	w := newWindow(t, mygo.WindowOptions{Width: 300, Height: 200, Content: ui.View(func() {
-		ui.TextInput(value).Focus()
+	var value string
+	w := newWindow(t, mygo.WindowOptions{Width: 300, Height: 200, Content: ui.View(func(c *ui.Context) {
+		ui.TextInput(c, &value).AutoFocus()
 	})})
-	read := func() string { return onMain(value.Peek) }
+	read := func() (v string) { mygo.RunOnMain(func() { v = value }); return }
 	time.Sleep(500 * time.Millisecond) // the field shows and takes the focus
 	const vkControl = 0x11
 	mygo.RunOnMain(func() { win.TestSurfaceKey(w.NativeHandle(), 'V', vkControl) })

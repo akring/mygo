@@ -3,6 +3,8 @@ package terminal
 import (
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // A program that starts a synchronized update and writes nothing more, its
@@ -15,7 +17,7 @@ func TestSynchronizedUpdateShowsAfterASecondWithoutOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer term.Close()
-	tt := newTester(func() { View(term).Style(fill) }, 400, 200)
+	tt := ui.NewTester(func(c *ui.Context) { View(c, term).Fill() }, 400, 200)
 	term.Feed([]byte("\x1b[?25lbefore\x1b[?2026hafter"))
 	tt.Frame()
 	held := func() bool {

@@ -35,9 +35,6 @@ func TestGeometryOptimizationsPreservePixels(t *testing.T) {
 	for _, c := range gputest.MaskedCases() {
 		cases = append(cases, fixture{"masked/" + c.Name, c.Scene})
 	}
-	for _, c := range gputest.NestedClipsCases() {
-		cases = append(cases, fixture{"nested/" + c.Name, c.Scene})
-	}
 	cases = append(cases,
 		fixture{"transformed", gputest.TransformedScene()},
 		fixture{"perspective", gputest.PerspectiveScene()},
@@ -62,9 +59,9 @@ func TestGeometryOptimizationsPreservePixels(t *testing.T) {
 			if err := r.present(1); err != nil {
 				t.Fatal(err)
 			}
-			r.b.NoCull, r.b.NoShadowSplit, r.b.NoRingSplit, r.b.NoShareClips = true, true, true, true
+			r.b.NoCull, r.b.NoShadowSplit, r.b.NoRingSplit = true, true, true
 			for _, canvas := range r.canvases {
-				canvas.b.NoCull, canvas.b.NoShadowSplit, canvas.b.NoRingSplit, canvas.b.NoShareClips = true, true, true, true
+				canvas.b.NoCull, canvas.b.NoShadowSplit, canvas.b.NoRingSplit = true, true, true
 			}
 			// Draw every canvas again under the reference policy, rather
 			// than comparing against its already optimized texture.
@@ -73,7 +70,7 @@ func TestGeometryOptimizationsPreservePixels(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got, _ := r.readBack(t); !bytes.Equal(got, want) {
-				t.Fatal("culling, split scissors or shared clips changed pixels")
+				t.Fatal("culling or split scissors changed pixels")
 			}
 		})
 	}

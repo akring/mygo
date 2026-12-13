@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -299,26 +298,17 @@ func (d Data) Files() ([]string, error) {
 	var paths []string
 	for _, raw := range urls {
 		u, err := url.Parse(raw)
-		if err != nil {
+		if err != nil || u.Scheme != "file" || (u.Host != "" && u.Host != "localhost") || strings.ContainsRune(u.Path, 0) {
 			continue
 		}
-		if path, ok := localFilePath(u); ok {
-			paths = append(paths, path)
+		p := u.Path
+		if len(p) > 3 && p[0] == '/' && p[2] == ':' {
+			p = p[1:]
+		}
+		p = filepath.FromSlash(p)
+		if filepath.IsAbs(p) {
+			paths = append(paths, p)
 		}
 	}
 	return paths, nil
-}
-
-// localFilePath decodes an absolute file URL for this platform.
-func localFilePath(u *url.URL) (string, bool) {
-	if !strings.EqualFold(u.Scheme, "file") || u.Host != "" && !strings.EqualFold(u.Host, "localhost") ||
-		u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.ContainsRune(u.Path, 0) {
-		return "", false
-	}
-	path := u.Path
-	if runtime.GOOS == "windows" && len(path) > 3 && path[0] == '/' && path[2] == ':' {
-		path = path[1:]
-	}
-	path = filepath.FromSlash(path)
-	return path, filepath.IsAbs(path)
 }

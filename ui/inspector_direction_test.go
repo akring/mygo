@@ -2,31 +2,29 @@
 
 package ui
 
-import (
-	"testing"
-
-	"github.com/egoist/mygo/style"
-)
+import "testing"
 
 // TestInspectorDirection lays the window out right to left with the
 // inspector's toggle, and back, the panel staying left to right.
 func TestInspectorDirection(t *testing.T) {
-	tt, in := inspected(func() {
-		Row().Label("row").Style(style.Width(400)).Children(func() { Box().Label("box").Style(style.Width(50), style.Height(20)) })
+	var dir Direction
+	tt, _ := inspected(func(c *context) {
+		dir = c.Direction()
+		coreRow(c).Fill().Children(func() { coreText(c, "Content") })
 	})
-	openInspector(tt, in)
+	openInspector(tt)
 	if err := tt.Click("RTL"); err != nil {
 		t.Fatal(err)
 	}
-	at := func() float32 { return tt.e.absRect(tt.find("box")).X - tt.e.absRect(tt.find("row")).X }
-	if !tt.e.rtl || at() != 350 {
-		t.Fatalf("the toggle did not lay the window out right to left: box at %v", at())
+	if dir != RightToLeft {
+		t.Fatal("the toggle did not lay the window out right to left")
 	}
-	if tt.e.rtlAt(tt.find("Close")) {
+	panel := tt.rt.states[tt.rt.insp.panel]
+	if panel == nil || panel.rtl {
 		t.Error("the panel is not left to right")
 	}
 	tt.Click("RTL")
-	if tt.e.rtl || at() != 0 {
+	if dir != LeftToRight {
 		t.Error("the toggle did not lay the window out left to right again")
 	}
 }

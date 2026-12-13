@@ -43,19 +43,18 @@ vec3 sampleBackdrop(Effect e, vec2 q) {
 void main() {
 	Frame fr = frameOf();
 	vec2 p = vPoint.xy;
-	Effect e = Effect(vRect, abs(vRadii), vInner, vColor, vColor2, vBorder, vGrad, vWidths, vParam,
-					  vec4(vTransform0, transformedAA()), vec4(vTransform1, clipMode()),
-					  vec4(vTransform2, behind(), 0.0));
-	if (modeOf() > 0.5) {
+	Effect e = Effect(vRect, abs(vRadii), vInner, vColor, vColor2, vBorder, vGrad, vWidths, vParams.z,
+					  vTransform0, vTransform1, vTransform2);
+	if (vParams.y > 0.5) {
 		// A mask glyph a shader fills (scene.EffectOp.Glyphs), as the
 		// renderer's own shader draws one, its paint the shader's color.
 		vec4 c = effect(p, e);
-		float glyphCov = transformedAA() > 0.5 ? localCoverage(p, vRect, vec4(0.0), 1.0, fr) : 1.0;
-		fragColor = c * (textCoverage(sampleLocal(uMask, vPoint.zw, vWidths, transformedAA()).r, unpremul(c), vInner.x,
+		float glyphCov = vTransform0.w > 0.5 ? localCoverage(p, vRect, vec4(0.0), 1.0, fr) : 1.0;
+		fragColor = c * (textCoverage(sampleLocal(uMask, vPoint.zw, vWidths, vTransform0.w).r, unpremul(c), vInner.x,
 									  vInner.y, vRadii) *
-						 glyphCov * clipCoverage() * vOpacity);
+						 glyphCov * clipCoverage() * vParams.w);
 	} else {
-		fragColor = effect(p, e) * (localCoverage(p, vRect, vRadii, transformedAA(), fr) * clipCoverage() * vOpacity);
+		fragColor = effect(p, e) * (localCoverage(p, vRect, vRadii, vTransform0.w, fr) * clipCoverage() * vParams.w);
 	}
 #ifdef DUAL
 	fragAlpha = fragColor.aaaa;

@@ -36,10 +36,7 @@ var arc = spec{cycle: 800 * time.Millisecond, aspect: 1, draw: func(d *drawing) 
 }}
 
 // Arc creates a single open stroke turning in a circle.
-func Arc(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &arc, o)
-}
+func Arc(c *ui.Context, o ...Options) ui.Element { return show(c, &arc, o) }
 
 var atom = spec{cycle: time.Second, aspect: 1, draw: func(d *drawing) {
 	cx, cy := d.center()
@@ -62,10 +59,7 @@ var atom = spec{cycle: time.Second, aspect: 1, draw: func(d *drawing) {
 }}
 
 // Atom creates three rings tumbling inside a circle.
-func Atom(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &atom, o)
-}
+func Atom(c *ui.Context, o ...Options) ui.Element { return show(c, &atom, o) }
 
 var blocks = spec{cycle: 1300 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	cell, gap := d.s*0.8/3, d.s*0.1
@@ -94,10 +88,7 @@ var blocks = spec{cycle: 1300 * time.Millisecond, aspect: 1, draw: func(d *drawi
 
 // Blocks creates nine blocks shrinking and growing in a sweep across a
 // grid, in the order Options.Sweep says.
-func Blocks(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &blocks, o)
-}
+func Blocks(c *ui.Context, o ...Options) ui.Element { return show(c, &blocks, o) }
 
 var bouncingDots = spec{cycle: 500 * time.Millisecond, aspect: 1.15, draw: func(d *drawing) {
 	dot := 0.25 * d.s
@@ -120,10 +111,7 @@ var bouncingDots = spec{cycle: 500 * time.Millisecond, aspect: 1.15, draw: func(
 
 // BouncingDots creates three staggered dots bouncing up and down, in a
 // row 1.15 times as wide as it is high.
-func BouncingDots(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &bouncingDots, o)
-}
+func BouncingDots(c *ui.Context, o ...Options) ui.Element { return show(c, &bouncingDots, o) }
 
 var cascade = spec{cycle: 1500 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	for i, r := range [3]float32{10.5, 7, 3.5} {
@@ -137,10 +125,7 @@ var cascade = spec{cycle: 1500 * time.Millisecond, aspect: 1, draw: func(d *draw
 
 // Cascade creates three nested arcs fanning into a spiral, then snapping
 // back in line.
-func Cascade(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &cascade, o)
-}
+func Cascade(c *ui.Context, o ...Options) ui.Element { return show(c, &cascade, o) }
 
 // eightDots are Circular dots' dots, in a viewBox of 16.
 var eightDots = [8][2]float32{
@@ -155,10 +140,7 @@ var circularDots = spec{cycle: 800 * time.Millisecond, aspect: 1, draw: func(d *
 }}
 
 // CircularDots creates eight dots in a ring, the brightest going around.
-func CircularDots(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &circularDots, o)
-}
+func CircularDots(c *ui.Context, o ...Options) ui.Element { return show(c, &circularDots, o) }
 
 var classic = spec{cycle: 1200 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	// The bars are placed as loading.dev's CSS places them: around a point
@@ -172,10 +154,7 @@ var classic = spec{cycle: 1200 * time.Millisecond, aspect: 1, draw: func(d *draw
 }}
 
 // Classic creates twelve fading bars in a radial pattern.
-func Classic(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &classic, o)
-}
+func Classic(c *ui.Context, o ...Options) ui.Element { return show(c, &classic, o) }
 
 var classicV2 = spec{cycle: 800 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	for i := range 8 {
@@ -184,10 +163,7 @@ var classicV2 = spec{cycle: 800 * time.Millisecond, aspect: 1, draw: func(d *dra
 }}
 
 // ClassicV2 creates eight ticks in a ring, lit in turn.
-func ClassicV2(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &classicV2, o)
-}
+func ClassicV2(c *ui.Context, o ...Options) ui.Element { return show(c, &classicV2, o) }
 
 var clock = spec{cycle: 1200 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	v := d.view(16)
@@ -213,10 +189,7 @@ func (d *drawing) hand(v affine) {
 }
 
 // Clock creates a clock hand sweeping around a faint face.
-func Clock(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &clock, o)
-}
+func Clock(c *ui.Context, o ...Options) ui.Element { return show(c, &clock, o) }
 
 var comet = spec{cycle: 700 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	cx, cy := d.center()
@@ -232,10 +205,7 @@ var comet = spec{cycle: 700 * time.Millisecond, aspect: 1, draw: func(d *drawing
 }}
 
 // Comet creates a full ring fading into its tail.
-func Comet(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &comet, o)
-}
+func Comet(c *ui.Context, o ...Options) ui.Element { return show(c, &comet, o) }
 
 var compass = spec{cycle: 500 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	a := 0.0
@@ -248,10 +218,7 @@ var compass = spec{cycle: 500 * time.Millisecond, aspect: 1, draw: func(d *drawi
 }}
 
 // Compass creates four ticks turning a quarter turn at a time.
-func Compass(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &compass, o)
-}
+func Compass(c *ui.Context, o ...Options) ui.Element { return show(c, &compass, o) }
 
 var dual = spec{cycle: time.Second, aspect: 1, draw: func(d *drawing) {
 	v := d.view(24)
@@ -262,10 +229,7 @@ var dual = spec{cycle: time.Second, aspect: 1, draw: func(d *drawing) {
 }}
 
 // Dual creates two arcs turning in opposite directions.
-func Dual(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &dual, o)
-}
+func Dual(c *ui.Context, o ...Options) ui.Element { return show(c, &dual, o) }
 
 var eclipse = spec{cycle: 1200 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	cx, cy := d.center()
@@ -285,10 +249,7 @@ var eclipse = spec{cycle: 1200 * time.Millisecond, aspect: 1, draw: func(d *draw
 }}
 
 // Eclipse creates two dots trading places, one passing behind the other.
-func Eclipse(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &eclipse, o)
-}
+func Eclipse(c *ui.Context, o ...Options) ui.Element { return show(c, &eclipse, o) }
 
 var flip = spec{cycle: 1200 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	cx, cy := d.center()
@@ -302,15 +263,13 @@ var flip = spec{cycle: 1200 * time.Millisecond, aspect: 1, draw: func(d *drawing
 	// The square turned in 3D, around its horizontal axis and then its
 	// vertical one (CSS's rotateX(ax) rotateY(ay)), seen in perspective
 	// from three times the indicator's size.
-	t := perspective(half, float32(ax), float32(ay), 3*d.s, cx, cy)
+	t := ui.Translation(-half, -half).Then(ui.RotationY(float32(ay))).Then(ui.RotationX(float32(ax))).
+		Then(ui.Perspective(3 * d.s)).Then(ui.Translation(cx, cy))
 	d.roundedIn(t, 2*half, 2*half, r, 0, 1)
 }}
 
 // Flip creates a square flipping over one axis, then the other.
-func Flip(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &flip, o)
-}
+func Flip(c *ui.Context, o ...Options) ui.Element { return show(c, &flip, o) }
 
 var gather = spec{cycle: 1600 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	cx, cy := d.center()
@@ -334,10 +293,7 @@ var gather = spec{cycle: 1600 * time.Millisecond, aspect: 1, draw: func(d *drawi
 
 // Gather creates four blocks pulling together, turning, and pushing
 // apart.
-func Gather(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &gather, o)
-}
+func Gather(c *ui.Context, o ...Options) ui.Element { return show(c, &gather, o) }
 
 var leap = spec{cycle: 1800 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	// Whole DIPs, as loading.dev rounds them to pixels.
@@ -364,10 +320,7 @@ var leap = spec{cycle: 1800 * time.Millisecond, aspect: 1, draw: func(d *drawing
 }}
 
 // Leap creates three dots in a row, the last one leaping to the front.
-func Leap(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &leap, o)
-}
+func Leap(c *ui.Context, o ...Options) ui.Element { return show(c, &leap, o) }
 
 var linearDots = spec{cycle: 900 * time.Millisecond, aspect: 0.9375, draw: func(d *drawing) {
 	dot := 0.1875 * d.s
@@ -382,10 +335,7 @@ var linearDots = spec{cycle: 900 * time.Millisecond, aspect: 0.9375, draw: func(
 
 // LinearDots creates three dots lighting up in turn from left to right,
 // in a row nearly as wide as it is high.
-func LinearDots(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &linearDots, o)
-}
+func LinearDots(c *ui.Context, o ...Options) ui.Element { return show(c, &linearDots, o) }
 
 // segments are where the Loading mark's segments are, in a viewBox of 15.
 var segments = [8][2]float32{{12, 6}, {10, 10}, {6, 12}, {2, 10}, {0, 6}, {2, 2}, {6, 0}, {10, 2}}
@@ -402,10 +352,7 @@ var loadingMark = spec{cycle: time.Second, aspect: 1, draw: func(d *drawing) {
 
 // Loading creates the loading.dev mark, its brightest segment circling
 // the ring.
-func Loading(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &loadingMark, o)
-}
+func Loading(c *ui.Context, o ...Options) ui.Element { return show(c, &loadingMark, o) }
 
 var morph = spec{cycle: 1200 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	cx, cy := d.center()
@@ -420,10 +367,7 @@ var morph = spec{cycle: 1200 * time.Millisecond, aspect: 1, draw: func(d *drawin
 }}
 
 // Morph creates a square rounding into a circle and back as it turns.
-func Morph(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &morph, o)
-}
+func Morph(c *ui.Context, o ...Options) ui.Element { return show(c, &morph, o) }
 
 var orbit = spec{cycle: 750 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	cx, cy := d.center()
@@ -443,10 +387,7 @@ var orbit = spec{cycle: 750 * time.Millisecond, aspect: 1, draw: func(d *drawing
 }}
 
 // Orbit creates a fading half ring turning around a dot.
-func Orbit(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &orbit, o)
-}
+func Orbit(c *ui.Context, o ...Options) ui.Element { return show(c, &orbit, o) }
 
 var pulse = spec{cycle: 1200 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	v := d.view(16)
@@ -460,10 +401,7 @@ var pulse = spec{cycle: 1200 * time.Millisecond, aspect: 1, draw: func(d *drawin
 }}
 
 // Pulse creates a ring rippling outward from a dot.
-func Pulse(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &pulse, o)
-}
+func Pulse(c *ui.Context, o ...Options) ui.Element { return show(c, &pulse, o) }
 
 var radar = spec{cycle: 1500 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	v := d.view(16)
@@ -510,10 +448,7 @@ func (d *drawing) beam(m affine) {
 }
 
 // Radar creates a fading beam sweeping around a faint dish.
-func Radar(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &radar, o)
-}
+func Radar(c *ui.Context, o ...Options) ui.Element { return show(c, &radar, o) }
 
 var ring = spec{cycle: 800 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	v := d.view(24)
@@ -523,10 +458,7 @@ var ring = spec{cycle: 800 * time.Millisecond, aspect: 1, draw: func(d *drawing)
 }}
 
 // Ring creates an arc turning in a faint circle.
-func Ring(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &ring, o)
-}
+func Ring(c *ui.Context, o ...Options) ui.Element { return show(c, &ring, o) }
 
 var ripple = spec{cycle: 1200 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	cx, cy := d.center()
@@ -550,10 +482,7 @@ var ripple = spec{cycle: 1200 * time.Millisecond, aspect: 1, draw: func(d *drawi
 
 // Ripple creates three rings spreading out from the center, or drawing in
 // to it, as Options.Direction says.
-func Ripple(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &ripple, o)
-}
+func Ripple(c *ui.Context, o ...Options) ui.Element { return show(c, &ripple, o) }
 
 var slide = spec{cycle: 2400 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	dot := 0.34 * d.s
@@ -575,10 +504,7 @@ var slide = spec{cycle: 2400 * time.Millisecond, aspect: 1, draw: func(d *drawin
 }}
 
 // Slide creates three dots sliding into the empty corner of a square.
-func Slide(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &slide, o)
-}
+func Slide(c *ui.Context, o ...Options) ui.Element { return show(c, &slide, o) }
 
 var snake = spec{cycle: 1400 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	v := d.view(24)
@@ -597,10 +523,7 @@ var snake = spec{cycle: 1400 * time.Millisecond, aspect: 1, draw: func(d *drawin
 }}
 
 // Snake creates an arc stretching and shrinking as it circles.
-func Snake(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &snake, o)
-}
+func Snake(c *ui.Context, o ...Options) ui.Element { return show(c, &snake, o) }
 
 // swirlSteps are the order of Swirl's cells, by rows, around the grid,
 // -1 for its empty middle.
@@ -619,10 +542,7 @@ var swirl = spec{cycle: 1200 * time.Millisecond, aspect: 1, draw: func(d *drawin
 }}
 
 // Swirl creates a bright cell chasing its trail around a square.
-func Swirl(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &swirl, o)
-}
+func Swirl(c *ui.Context, o ...Options) ui.Element { return show(c, &swirl, o) }
 
 // Trace's rounded square, in its viewBox of 20, and its dash.
 const (
@@ -708,10 +628,7 @@ func (d *drawing) traceDash(v affine, from, to float64) {
 }
 
 // Trace creates a dash tracing the outline of a rounded square.
-func Trace(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &trace, o)
-}
+func Trace(c *ui.Context, o ...Options) ui.Element { return show(c, &trace, o) }
 
 var wave = spec{cycle: 900 * time.Millisecond, aspect: 1, draw: func(d *drawing) {
 	w := 0.12 * d.s
@@ -731,7 +648,4 @@ var wave = spec{cycle: 900 * time.Millisecond, aspect: 1, draw: func(d *drawing)
 
 // Wave creates five bars rising and falling in a wave, from their middle
 // or their bottom as Options.Origin says.
-func Wave(o ...Options) ui.Element {
-	c := ui.Current()
-	return show(c, &wave, o)
-}
+func Wave(c *ui.Context, o ...Options) ui.Element { return show(c, &wave, o) }

@@ -42,9 +42,6 @@ export function SiteHeader() {
         <Link to="/{-$lang}/showcase" params={lp} className={navLink}>
           {t("Showcase")}
         </Link>
-        <Link to="/{-$lang}/blog" params={lp} className={navLink}>
-          {t("Blog")}
-        </Link>
       </nav>
       <div className="ml-auto flex items-center gap-1">
         <Search />
@@ -78,9 +75,6 @@ export function SiteHeader() {
             </DropdownMenuItem>
             <DropdownMenuItem className={mobileNavLink} render={<Link to="/{-$lang}/showcase" params={lp} />}>
               {t("Showcase")}
-            </DropdownMenuItem>
-            <DropdownMenuItem className={mobileNavLink} render={<Link to="/{-$lang}/blog" params={lp} />}>
-              {t("Blog")}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
