@@ -21,8 +21,13 @@ var privateName = regexp.MustCompile(`^_[a-z][A-Za-z0-9]*(:[A-Za-z0-9]*)*:?$`)
 
 // TestSPIOnlyInSPIFiles keeps every private selector in spi.go, so that a
 // build for the Mac App Store, which takes spi_appstore.go instead, names
-// none: a string literal that looks like one anywhere else fails.
+// none: a string literal that looks like one or matches a selector in
+// spi.go anywhere else fails.
 func TestSPIOnlyInSPIFiles(t *testing.T) {
+	known := map[string]bool{}
+	for _, name := range spiNames(t) {
+		known[name] = true
+	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +46,7 @@ func TestSPIOnlyInSPIFiles(t *testing.T) {
 			if !ok || lit.Kind != token.STRING {
 				return true
 			}
-			if s, err := strconv.Unquote(lit.Value); err == nil && privateName.MatchString(s) {
+			if s, err := strconv.Unquote(lit.Value); err == nil && (privateName.MatchString(s) || known[s]) {
 				t.Errorf("%s: private selector %q outside spi.go", fset.Position(lit.Pos()), s)
 			}
 			return true
@@ -49,7 +54,7 @@ func TestSPIOnlyInSPIFiles(t *testing.T) {
 	}
 }
 
-// spiNames returns the private selectors spi.go names.
+// spiNames returns the private selectors and KVC keys spi.go names.
 func spiNames(t *testing.T) []string {
 	t.Helper()
 	src, err := os.ReadFile("spi.go")
@@ -57,10 +62,10 @@ func spiNames(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	var names []string
-	for _, m := range regexp.MustCompile(`=\s*"(_[^"]+)"`).FindAllSubmatch(src, -1) {
+	for _, m := range regexp.MustCompile(`=\s*"([^"]+)"`).FindAllSubmatch(src, -1) {
 		names = append(names, string(m[1]))
 	}
-	if len(names) < 30 {
+	if len(names) < 35 {
 		t.Fatalf("found %d private selectors in spi.go", len(names))
 	}
 	return names

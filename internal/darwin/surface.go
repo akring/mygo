@@ -759,7 +759,7 @@ var cursorSelectors = map[platform.Cursor]string{
 	// implements it: the open hand is the nearest of AppKit's.
 	platform.CursorAllScroll: "openHandCursor",
 	// AppKit's own, which it keeps private, as WebKit uses them.
-	platform.CursorProgress: "busyButClickableCursor",
+	platform.CursorProgress: spiBusyButClickableCursor,
 	platform.CursorWait:     spiWaitCursor,
 	platform.CursorHelp:     spiHelpCursor,
 	platform.CursorZoomIn:   spiZoomInCursor,
@@ -772,7 +772,7 @@ var cursorSelectors = map[platform.Cursor]string{
 var cursorFallbacks = map[platform.Cursor]string{
 	platform.CursorResizeColumn: "resizeLeftRightCursor",
 	platform.CursorResizeRow:    "resizeUpDownCursor",
-	platform.CursorWait:         "busyButClickableCursor",
+	platform.CursorWait:         spiBusyButClickableCursor,
 	platform.CursorCell:         "crosshairCursor",
 }
 

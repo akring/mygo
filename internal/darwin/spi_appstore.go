@@ -16,33 +16,43 @@ func (w *window) defaultAgent() string { return defaultAgents[w] }
 func (w *window) forgetDefaultAgent()  { delete(defaultAgents, w) }
 
 func (w *window) readDefaultAgent() {
-	if defaultAgents[w] != "" || goString(send(w.web, "customUserAgent")) != "" {
+	if w.web == 0 || defaultAgents[w] != "" {
 		return
 	}
-	const evaluate = "evaluateJavaScript:inFrame:inContentWorld:completionHandler:"
-	if !respondsTo(w.web, evaluate) {
-		return
-	}
-	blk := newBlock(func(_ objc.Block, result, err id) {
-		if err == 0 && !w.closed {
-			defaultAgents[w] = goString(result)
+	withPool(func() {
+		if goString(send(w.web, "customUserAgent")) != "" {
+			return
 		}
+		const evaluate = "evaluateJavaScript:inFrame:inContentWorld:completionHandler:"
+		if !respondsTo(w.web, evaluate) {
+			return
+		}
+		blk := newBlock(func(_ objc.Block, result, err id) {
+			if err == 0 && !w.closed && goString(send(w.web, "customUserAgent")) == "" {
+				defaultAgents[w] = goString(result)
+			}
+		})
+		defer blk.Release()
+		send(w.web, evaluate, uintptr(nsString("navigator.userAgent")), 0,
+			uintptr(send(class("WKContentWorld"), "defaultClientWorld")), uintptr(blk))
 	})
-	defer blk.Release()
-	send(w.web, evaluate, uintptr(nsString("navigator.userAgent")), 0,
-		uintptr(send(class("WKContentWorld"), "defaultClientWorld")), uintptr(blk))
 }
+
+// Titled windows keep AppKit's own frame classes in an App Store build
+// (corners.go is excluded).
+func cornerWindowClass(cls string) string { return cls }
+func (*window) invalidateCorners()        {}
 
 // Empty selectors make respondsTo take the public fallback.
 const (
-	selCornerRadii         = ""
-	selCornerRadius        = ""
-	spiAdjustedCornerRadii = ""
-	spiCornerMaskChanged   = ""
+	selCornerRadii  = ""
+	selCornerRadius = ""
 )
 
 // WebKit's.
 const (
+	spiDeveloperExtrasEnabled                 = ""
+	spiAllowFileAccessFromFileURLs            = ""
 	spiSetAllowsPictureInPictureMediaPlayback = ""
 	spiAllowsPictureInPictureMediaPlayback    = ""
 	spiSetWindowOcclusionDetectionEnabled     = ""
@@ -84,7 +94,9 @@ const (
 	spiCornerRadius           = ""
 	spiSetForceMainAppearance = ""
 	spiHasActiveAppearance    = ""
+	spiHighlightItem          = ""
 
+	spiBusyButClickableCursor               = ""
 	spiWaitCursor                           = ""
 	spiHelpCursor                           = ""
 	spiZoomInCursor                         = ""

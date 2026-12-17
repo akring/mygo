@@ -26,7 +26,8 @@ func TestCursors(t *testing.T) {
 			// The arrow stands for those a build for the Mac App Store
 			// can't take AppKit's private ones of, and comes nil too.
 			arrowed := c == platform.CursorDefault || c == platform.CursorText ||
-				appStore && (c == platform.CursorHelp || c == platform.CursorZoomIn || c == platform.CursorZoomOut)
+				appStore && (c == platform.CursorProgress || c == platform.CursorWait ||
+					c == platform.CursorHelp || c == platform.CursorZoomIn || c == platform.CursorZoomOut)
 			if cur == 0 && (server || !arrowed) {
 				t.Errorf("cursor %d: no NSCursor", c)
 			}

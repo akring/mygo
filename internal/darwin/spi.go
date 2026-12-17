@@ -23,14 +23,19 @@ func (w *window) defaultAgent() string {
 }
 
 const (
-	selCornerRadii         = "_getCachedWindowCornerRadii"
-	selCornerRadius        = "_getCachedDefaultWindowCornerRadius"
-	spiAdjustedCornerRadii = "_adjustedCornerRadii:"
-	spiCornerMaskChanged   = "_cornerMaskChanged"
+	selCornerRadii                = "_getCachedWindowCornerRadii"
+	selCornerRadius               = "_getCachedDefaultWindowCornerRadius"
+	spiAdjustedCornerRadii        = "_adjustedCornerRadii:"
+	spiCornerMaskChanged          = "_cornerMaskChanged"
+	spiFrameViewClassForStyleMask = "frameViewClassForStyleMask:"
+	spiTopCornerRounded           = "topCornerRounded"
+	spiBottomCornerRounded        = "bottomCornerRounded"
 )
 
 // WebKit's.
 const (
+	spiDeveloperExtrasEnabled                 = "developerExtrasEnabled"
+	spiAllowFileAccessFromFileURLs            = "allowFileAccessFromFileURLs"
 	spiSetAllowsPictureInPictureMediaPlayback = "_setAllowsPictureInPictureMediaPlayback:"
 	spiAllowsPictureInPictureMediaPlayback    = "_allowsPictureInPictureMediaPlayback"
 	spiSetWindowOcclusionDetectionEnabled     = "_setWindowOcclusionDetectionEnabled:"
@@ -73,7 +78,9 @@ const (
 	spiCornerRadius           = "_cornerRadius"
 	spiSetForceMainAppearance = "_setForceMainAppearance:"
 	spiHasActiveAppearance    = "_hasActiveAppearance"
+	spiHighlightItem          = "highlightItem:"
 
+	spiBusyButClickableCursor               = "busyButClickableCursor"
 	spiWaitCursor                           = "_waitCursor"
 	spiHelpCursor                           = "_helpCursor"
 	spiZoomInCursor                         = "_zoomInCursor"

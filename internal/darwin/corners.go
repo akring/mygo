@@ -1,4 +1,4 @@
-//go:build darwin && !ios
+//go:build darwin && !ios && !mygo_appstore
 
 package darwin
 
@@ -50,7 +50,7 @@ func cornerWindowClass(cls string) string {
 	}
 	name := "MyGoCorners" + strings.TrimPrefix(cls, "MyGo")
 	classDef(name, cls, nil, nil)
-	class(name).Class().AddMethod(sel("frameViewClassForStyleMask:"), objc.NewIMP(frameViewClassFor(base)), "#24@0:8Q16")
+	class(name).Class().AddMethod(sel(spiFrameViewClassForStyleMask), objc.NewIMP(frameViewClassFor(base)), "#24@0:8Q16")
 	cornerWindows[cls] = name
 	return name
 }
@@ -65,15 +65,12 @@ var cornerFrames = map[id]id{}
 // in the same register.
 type cgFloatRet struct{ V float64 }
 
-// msgSuperFloat is objc_msgSendSuper for a method that returns a CGFloat.
-var msgSuperFloat func(sup uintptr, sel objc.SEL) float64
-
 // frameViewClassFor is the class method frameViewClassForStyleMask: of the
 // window class whose AppKit class is base ("NSWindow", "NSPanel"): AppKit's
 // theme frame for the style, subclassed for corners of a window's own.
 func frameViewClassFor(base string) func(id, objc.SEL, uint) id {
 	return func(_ id, _ objc.SEL, mask uint) id {
-		return cornerFrame(send(class(base), "frameViewClassForStyleMask:", uintptr(mask)))
+		return cornerFrame(send(class(base), spiFrameViewClassForStyleMask, uintptr(mask)))
 	}
 }
 
@@ -136,10 +133,10 @@ func cornerRadii(frame id, r float64) id {
 		return 0
 	}
 	top, bottom := r, r
-	if respondsTo(frame, "topCornerRounded") && !sendBool(frame, "topCornerRounded") {
+	if respondsTo(frame, spiTopCornerRounded) && !sendBool(frame, spiTopCornerRounded) {
 		top = 0
 	}
-	if respondsTo(frame, "bottomCornerRounded") && !sendBool(frame, "bottomCornerRounded") {
+	if respondsTo(frame, spiBottomCornerRounded) && !sendBool(frame, spiBottomCornerRounded) {
 		bottom = 0
 	}
 	radii := send(send(send(cls, "alloc"), "init"), "autorelease")

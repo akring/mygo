@@ -569,8 +569,12 @@ func (w *window) createWebView(content NSRect) {
 		}
 	}
 	prefs := send(cfg, "preferences")
-	send(prefs, "setValue:forKey:", uintptr(nsBool(o.DevTools)), uintptr(nsString("developerExtrasEnabled")))
-	send(prefs, "setValue:forKey:", uintptr(nsBool(true)), uintptr(nsString("allowFileAccessFromFileURLs")))
+	if spiDeveloperExtrasEnabled != "" {
+		send(prefs, "setValue:forKey:", uintptr(nsBool(o.DevTools)), uintptr(nsString(spiDeveloperExtrasEnabled)))
+	}
+	if spiAllowFileAccessFromFileURLs != "" {
+		send(prefs, "setValue:forKey:", uintptr(nsBool(true)), uintptr(nsString(spiAllowFileAccessFromFileURLs)))
+	}
 	if respondsTo(prefs, "setElementFullscreenEnabled:") {
 		send(prefs, "setElementFullscreenEnabled:", 1)
 	}
@@ -641,7 +645,6 @@ func (w *window) createWebView(content NSRect) {
 	if o.PinchZoom {
 		send(w.web, "setAllowsMagnification:", 1)
 	}
-	w.readDefaultAgent()
 	if o.UserAgent != "" {
 		ua := o.UserAgent
 		if o.UserAgentSuffix != "" {
@@ -649,6 +652,7 @@ func (w *window) createWebView(content NSRect) {
 		}
 		send(w.web, "setCustomUserAgent:", uintptr(nsString(ua)))
 	}
+	w.readDefaultAgent()
 	if o.Zoom > 0 && o.Zoom != 1 {
 		msgSetFloat(w.web, sel("setPageZoom:"), o.Zoom)
 	}
@@ -2286,6 +2290,9 @@ func (w *window) SetUserAgent(ua string) {
 		// An empty one restores the default user agent, which the
 		// configuration still appends its suffix to.
 		send(w.web, "setCustomUserAgent:", uintptr(s))
+		if ua == "" {
+			w.readDefaultAgent()
+		}
 	})
 }
 

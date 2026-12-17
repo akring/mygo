@@ -45,6 +45,7 @@ var (
 	msgSize            func(obj id, sel objc.SEL) NSSize
 	msgSetSize         func(obj id, sel objc.SEL, s NSSize)
 	msgSuperSetSize    func(sup uintptr, sel objc.SEL, s NSSize)
+	msgSuperFloat      func(sup uintptr, sel objc.SEL) float64
 	msgSuperPoint      func(sup uintptr, sel objc.SEL, p NSPoint) id
 	msgPoint           func(obj id, sel objc.SEL) NSPoint
 	msgSetPoint        func(obj id, sel objc.SEL, p NSPoint)
